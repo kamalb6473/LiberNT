@@ -86,7 +86,7 @@ namespace
             if (ListView_GetItem(g_fileList, &item) && item.lParam)
                 HeapFree(GetProcessHeap(), 0, reinterpret_cast<void*>(item.lParam));
         }
-        ClearListItems();
+        ListView_DeleteAllItems(g_fileList);
     }
 
     int CALLBACK CompareFinderItems(LPARAM leftValue, LPARAM rightValue, LPARAM)
@@ -357,17 +357,6 @@ namespace
         CloseClipboard();
     }
 
-    void RenameSelectedItem(const wchar_t* newName)
-    {
-        if (!newName || !*newName || !lstrcmpW(newName, L".") ||
-            !lstrcmpW(newName, L"..") || wcschr(newName, L'\\\\') ||
-            wcschr(newName, L'/') || wcschr(newName, L':')) return;
-        wchar_t oldPath[32768] = {}, newPath[32768] = {};
-        if (!GetSelectedPath(oldPath, ARRAYSIZE(oldPath))) return;
-        if (FAILED(StringCchPrintfW(newPath, ARRAYSIZE(newPath), L"%s\\\\%s", g_path, newName))) return;
-        if (MoveFileW(oldPath, newPath)) PopulateList();
-    }
-
     void DeleteSelectedItem()
     {
         wchar_t path[32768] = {};
@@ -634,8 +623,8 @@ namespace
                         if (ListView_GetItem(g_fileList, &selected))
                         {
                             wchar_t oldPath[32768] = {}, newPath[32768] = {};
-                            if (g_path[0] && SUCCEEDED(StringCchPrintfW(oldPath, ARRAYSIZE(oldPath), L"%s\\\\%s", g_path, oldName)) &&
-                                SUCCEEDED(StringCchPrintfW(newPath, ARRAYSIZE(newPath), L"%s\\\\%s", g_path, edit->item.pszText)) &&
+                            if (g_path[0] && SUCCEEDED(StringCchPrintfW(oldPath, ARRAYSIZE(oldPath), L"%s\\%s", g_path, oldName)) &&
+                                SUCCEEDED(StringCchPrintfW(newPath, ARRAYSIZE(newPath), L"%s\\%s", g_path, edit->item.pszText)) &&
                                 MoveFileW(oldPath, newPath)) PopulateList();
                         }
                     }
