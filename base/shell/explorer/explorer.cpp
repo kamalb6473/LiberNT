@@ -116,6 +116,7 @@ static BOOL
 IsExplorerSystemShell()
 {
     BOOL bIsSystemShell = TRUE; // Assume we are the system shell by default.
+    HKEY hRoots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
     WCHAR szPath[MAX_PATH];
 
     if (!GetModuleFileNameW(NULL, szPath, _countof(szPath)))
@@ -123,25 +124,35 @@ IsExplorerSystemShell()
 
     LPWSTR szExplorer = PathFindFileNameW(szPath);
 
-    HKEY hKeyWinlogon;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                      L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
-                      0, KEY_READ, &hKeyWinlogon) == ERROR_SUCCESS)
+    /*
+     * Keep the same precedence as Userinit: a per-user Shell override wins,
+     * and the machine-wide value is used only when the user has no valid
+     * Shell value. Otherwise Explorer can start as an ordinary file browser
+     * even though Userinit selected it as this user's desktop shell.
+     */
+    for (UINT i = 0; i < ARRAYSIZE(hRoots); ++i)
     {
-        LSTATUS Status;
-        DWORD dwType;
-        WCHAR szShell[MAX_PATH];
+        HKEY hKeyWinlogon;
+        if (RegOpenKeyExW(hRoots[i],
+                          L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+                          0, KEY_READ, &hKeyWinlogon) != ERROR_SUCCESS)
+            continue;
+
+        DWORD dwType = 0;
+        WCHAR szShell[MAX_PATH] = {};
         DWORD cbShell = sizeof(szShell);
+        LSTATUS Status = RegQueryValueExW(hKeyWinlogon, L"Shell", 0,
+                                          &dwType, (LPBYTE)szShell, &cbShell);
+        RegCloseKey(hKeyWinlogon);
+
+        if (Status != ERROR_SUCCESS ||
+            (dwType != REG_SZ && dwType != REG_EXPAND_SZ))
+            continue;
 
         // TODO: Add support for paths longer than MAX_PATH
-        Status = RegQueryValueExW(hKeyWinlogon, L"Shell", 0, &dwType, (LPBYTE)szShell, &cbShell);
-        if (Status == ERROR_SUCCESS)
-        {
-            if ((dwType != REG_SZ && dwType != REG_EXPAND_SZ) || !StrStrIW(szShell, szExplorer))
-                bIsSystemShell = FALSE;
-        }
-
-        RegCloseKey(hKeyWinlogon);
+        szShell[_countof(szShell) - 1] = UNICODE_NULL;
+        bIsSystemShell = (StrStrIW(szShell, szExplorer) != NULL);
+        break;
     }
 
     return bIsSystemShell;
