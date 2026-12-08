@@ -9,6 +9,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <windowsx.h>
 #include <strsafe.h>
 
 namespace
@@ -159,7 +160,7 @@ namespace
         RECT menu = MenuRect();
         Fill(dc, menu, RGB(242, 243, 246));
         RECT r = { 16, 0, 58, MENU_HEIGHT };
-        Text(dc, L"●", r, RGB(35, 35, 42), 18);
+        Text(dc, L"L", r, RGB(35, 35, 42), 18);
         r = { 66, 0, 150, MENU_HEIGHT };
         Text(dc, L"LiberNT", r, RGB(28, 28, 34), 13);
         r = { 160, 0, 220, MENU_HEIGHT };
