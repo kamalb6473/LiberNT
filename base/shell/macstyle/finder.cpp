@@ -222,6 +222,25 @@ namespace
         UpdateSortHeader();
     }
 
+    void FormatFileSize(ULONGLONG bytes, wchar_t* text, size_t textCount)
+    {
+        static const wchar_t* units[] = { L"bytes", L"KB", L"MB", L"GB", L"TB" };
+        if (bytes < 1024)
+        {
+            StringCchPrintfW(text, textCount, L"%I64u bytes", bytes);
+            return;
+        }
+
+        double value = static_cast<double>(bytes);
+        int unit = 0;
+        do
+        {
+            value /= 1024.0;
+            ++unit;
+        } while (value >= 1024.0 && unit < 4);
+        StringCchPrintfW(text, textCount, L"%.1f %s", value, units[unit]);
+    }
+
     void AddListItem(const wchar_t* name, DWORD attributes, const wchar_t* fullPath, ULONGLONG size, const FILETIME& modified)
     {
         SHFILEINFOW info = {};
@@ -255,7 +274,7 @@ namespace
             ListView_SetItemText(g_fileList, row, 1, data->typeName);
             wchar_t sizeText[48] = L"";
             if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
-                StringCchPrintfW(sizeText, ARRAYSIZE(sizeText), L"%I64u bytes", size);
+                FormatFileSize(size, sizeText, ARRAYSIZE(sizeText));
             ListView_SetItemText(g_fileList, row, 2, sizeText);
             SYSTEMTIME utc = {}, local = {};
             wchar_t dateText[64] = L"";
