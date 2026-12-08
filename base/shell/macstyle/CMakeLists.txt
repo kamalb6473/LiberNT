@@ -1,3 +1,8 @@
+add_executable(finder finder.cpp)
+set_module_type(finder win32gui UNICODE)
+add_importlibs(finder shell32 user32 gdi32 kernel32)
+add_cd_file(TARGET finder DESTINATION reactos/system32 FOR all)
+
 add_executable(macstyle macstyle.cpp)
 set_module_type(macstyle win32gui UNICODE)
 add_importlibs(macstyle advapi32 user32 gdi32 shell32 kernel32)
