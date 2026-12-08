@@ -654,7 +654,7 @@ namespace
                 {
                     NMLVDISPINFOW* edit = reinterpret_cast<NMLVDISPINFOW*>(lParam);
                     if (edit->item.pszText && edit->item.pszText[0] &&
-                        !wcschr(edit->item.pszText, L'\\\\') &&
+                        !wcschr(edit->item.pszText, L'\\') &&
                         !wcschr(edit->item.pszText, L'/') &&
                         !wcschr(edit->item.pszText, L':'))
                     {
