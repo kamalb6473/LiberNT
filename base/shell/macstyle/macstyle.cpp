@@ -1,0 +1,312 @@
+/*
+ * LiberNT macOS-inspired desktop shell.
+ *
+ * This is a user-mode shell layered on the existing NT window manager and
+ * graphics stack. It deliberately does not implement a display driver,
+ * compositor, task scheduler, or replacement window manager.
+ */
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#include <strsafe.h>
+
+namespace
+{
+    const wchar_t CLASS_NAME[] = L"LiberNTMacStyleDesktop";
+    const int MENU_HEIGHT = 32;
+    const int DOCK_HEIGHT = 88;
+    const UINT_PTR CLOCK_TIMER = 1;
+
+    enum Panel
+    {
+        PanelNone,
+        PanelApplications,
+        PanelCalendar,
+        PanelControlCenter
+    };
+
+    HWND g_window;
+    Panel g_panel = PanelNone;
+    SYSTEMTIME g_time = {};
+
+    RECT MenuRect() { RECT r = {}; r.right = GetSystemMetrics(SM_CXSCREEN); r.bottom = MENU_HEIGHT; return r; }
+    RECT DockRect()
+    {
+        const int width = 520;
+        const int screenWidth = GetSystemMetrics(SM_CXSCREEN);
+        const int screenHeight = GetSystemMetrics(SM_CYSCREEN);
+        RECT r = { (screenWidth - width) / 2, screenHeight - DOCK_HEIGHT - 12,
+                   (screenWidth + width) / 2, screenHeight - 12 };
+        return r;
+    }
+
+    void Launch(const wchar_t* target)
+    {
+        ShellExecuteW(g_window, L"open", target, nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void SwitchToExplorer()
+    {
+        HKEY key = nullptr;
+        const wchar_t subkey[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon";
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, nullptr, 0,
+                            KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+            return;
+
+        const wchar_t shell[] = L"explorer.exe";
+        const LONG result = RegSetValueExW(key, L"Shell", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(shell), sizeof(shell));
+        RegCloseKey(key);
+
+        if (result == ERROR_SUCCESS)
+            ExitWindowsEx(EWX_LOGOFF | EWX_FORCEIFHUNG,
+                           SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_MINOR_OTHER);
+    }
+
+    void Fill(HDC dc, const RECT& rect, COLORREF color, int radius = 0)
+    {
+        HBRUSH brush = CreateSolidBrush(color);
+        HBRUSH old = static_cast<HBRUSH>(SelectObject(dc, brush));
+        if (radius)
+            RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+        else
+            FillRect(dc, &rect, brush);
+        SelectObject(dc, old);
+        DeleteObject(brush);
+    }
+
+    void Text(HDC dc, const wchar_t* value, RECT rect, COLORREF color,
+              int size = 14, UINT flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE)
+    {
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, color);
+        HFONT font = CreateFontW(-size, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        HFONT old = static_cast<HFONT>(SelectObject(dc, font));
+        DrawTextW(dc, value, -1, &rect, flags);
+        SelectObject(dc, old);
+        DeleteObject(font);
+    }
+
+    void DrawPanel(HDC dc, const RECT& client)
+    {
+        RECT panel = { client.right - 310, MENU_HEIGHT + 8,
+                       client.right - 12, MENU_HEIGHT + 270 };
+        if (g_panel == PanelCalendar)
+        {
+            Fill(dc, panel, RGB(250, 250, 252), 16);
+            wchar_t heading[80], date[80];
+            GetDateFormatW(LOCALE_USER_DEFAULT, DATE_LONGDATE, &g_time, nullptr, date, 80);
+            GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &g_time, nullptr, heading, 80);
+            RECT r = { panel.left + 20, panel.top + 18, panel.right - 20, panel.top + 48 };
+            Text(dc, heading, r, RGB(35, 35, 42), 22);
+            r.top += 42; r.bottom += 42;
+            Text(dc, date, r, RGB(95, 95, 105), 13);
+            r.top += 48; r.bottom += 48;
+            Text(dc, L"Calendar", r, RGB(35, 35, 42), 16);
+            r.top += 36; r.bottom += 36;
+            Text(dc, L"Your calendar events will appear here.", r, RGB(105, 105, 115), 12);
+        }
+        else if (g_panel == PanelControlCenter)
+        {
+            Fill(dc, panel, RGB(245, 246, 250), 16);
+            RECT r = { panel.left + 18, panel.top + 16, panel.right - 18, panel.top + 44 };
+            Text(dc, L"Control Center", r, RGB(30, 30, 38), 18);
+            SYSTEM_POWER_STATUS power = {};
+            wchar_t battery[80] = L"Battery status unavailable";
+            if (GetSystemPowerStatus(&power) && power.BatteryLifePercent != 255)
+                StringCchPrintfW(battery, 80, L"Battery: %u%%", power.BatteryLifePercent);
+            r.top += 48; r.bottom += 48;
+            Fill(dc, r, RGB(225, 229, 238), 10);
+            Text(dc, L"Wi-Fi and network settings", r, RGB(35, 35, 42), 13);
+            r.top += 48; r.bottom += 48;
+            Fill(dc, r, RGB(225, 229, 238), 10);
+            Text(dc, L"Sound and display settings", r, RGB(35, 35, 42), 13);
+            r.top += 48; r.bottom += 48;
+            Text(dc, battery, r, RGB(65, 65, 75), 13);
+            r.top += 36; r.bottom += 36;
+            Text(dc, L"Open system settings", r, RGB(35, 100, 190), 13);
+        }
+        else if (g_panel == PanelApplications)
+        {
+            Fill(dc, panel, RGB(250, 250, 252), 16);
+            RECT r = { panel.left + 18, panel.top + 14, panel.right - 18, panel.top + 42 };
+            Text(dc, L"LiberNT", r, RGB(30, 30, 38), 18);
+            const wchar_t* items[] = { L"File Manager", L"Terminal", L"System Settings",
+                                       L"Calendar", L"Switch to Windows desktop" };
+            for (int i = 0; i != 5; ++i)
+            {
+                r.top = panel.top + 54 + i * 38;
+                r.bottom = r.top + 32;
+                Fill(dc, r, RGB(235, 237, 242), 7);
+                Text(dc, items[i], r, RGB(40, 40, 48), 13);
+            }
+        }
+    }
+
+    void Paint(HWND hwnd)
+    {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT client;
+        GetClientRect(hwnd, &client);
+
+        Fill(dc, client, RGB(44, 58, 78));
+
+        /* Menu bar: a shell-owned surface, not an Explorer taskbar extension. */
+        RECT menu = MenuRect();
+        Fill(dc, menu, RGB(242, 243, 246));
+        RECT r = { 16, 0, 58, MENU_HEIGHT };
+        Text(dc, L"●", r, RGB(35, 35, 42), 18);
+        r = { 66, 0, 150, MENU_HEIGHT };
+        Text(dc, L"LiberNT", r, RGB(28, 28, 34), 13);
+        r = { 160, 0, 220, MENU_HEIGHT };
+        Text(dc, L"File", r, RGB(45, 45, 52), 13);
+        r = { 220, 0, 280, MENU_HEIGHT };
+        Text(dc, L"Edit", r, RGB(45, 45, 52), 13);
+        r = { 280, 0, 340, MENU_HEIGHT };
+        Text(dc, L"View", r, RGB(45, 45, 52), 13);
+        r = { client.right - 250, 0, client.right - 170, MENU_HEIGHT };
+        Text(dc, L"Control Center", r, RGB(45, 45, 52), 12);
+        r = { client.right - 164, 0, client.right - 92, MENU_HEIGHT };
+        Text(dc, L"Calendar", r, RGB(45, 45, 52), 12);
+        wchar_t clock[32];
+        GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &g_time, nullptr, clock, 32);
+        r = { client.right - 88, 0, client.right - 12, MENU_HEIGHT };
+        Text(dc, clock, r, RGB(35, 35, 42), 12, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+        /* Dock surface and launch targets. */
+        RECT dock = DockRect();
+        Fill(dc, dock, RGB(236, 238, 244), 18);
+        const wchar_t* apps[] = { L"Finder", L"Terminal", L"Settings", L"Calendar", L"Desktop" };
+        const int itemWidth = (dock.right - dock.left) / 5;
+        for (int i = 0; i < 5; ++i)
+        {
+            RECT item = { dock.left + i * itemWidth, dock.top + 8,
+                          dock.left + (i + 1) * itemWidth, dock.bottom - 8 };
+            Text(dc, apps[i], item, RGB(38, 40, 48), 12, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        if (g_panel != PanelNone)
+            DrawPanel(dc, client);
+        EndPaint(hwnd, &ps);
+    }
+
+    void HandleClick(POINT point)
+    {
+        RECT dock = DockRect();
+        RECT menu = MenuRect();
+        if (point.y < MENU_HEIGHT)
+        {
+            if (point.x > GetSystemMetrics(SM_CXSCREEN) - 170)
+                g_panel = point.x > GetSystemMetrics(SM_CXSCREEN) - 95
+                    ? PanelCalendar : PanelControlCenter;
+            else
+                g_panel = g_panel == PanelApplications ? PanelNone : PanelApplications;
+        }
+        else if (PtInRect(&dock, point))
+        {
+            const int slot = (point.x - dock.left) / ((dock.right - dock.left) / 5);
+            switch (slot)
+            {
+                case 0: Launch(L"explorer.exe"); break;
+                case 1: Launch(L"cmd.exe"); break;
+                case 2: Launch(L"control.exe"); break;
+                case 3: g_panel = PanelCalendar; break;
+                case 4: g_panel = PanelApplications; break;
+            }
+        }
+        else if (g_panel == PanelApplications)
+        {
+            RECT panel = { GetSystemMetrics(SM_CXSCREEN) - 310, MENU_HEIGHT + 8,
+                           GetSystemMetrics(SM_CXSCREEN) - 12, MENU_HEIGHT + 270 };
+            if (PtInRect(&panel, point))
+            {
+                int item = (point.y - panel.top - 54) / 38;
+                switch (item)
+                {
+                    case 0: Launch(L"explorer.exe"); break;
+                    case 1: Launch(L"cmd.exe"); break;
+                    case 2: Launch(L"control.exe"); break;
+                    case 3: g_panel = PanelCalendar; break;
+                    case 4: SwitchToExplorer(); break;
+                }
+            }
+            else
+                g_panel = PanelNone;
+        }
+        else
+            g_panel = PanelNone;
+
+        InvalidateRect(g_window, nullptr, FALSE);
+    }
+
+    LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+    {
+        switch (message)
+        {
+            case WM_CREATE:
+                SetTimer(hwnd, CLOCK_TIMER, 1000, nullptr);
+                GetLocalTime(&g_time);
+                return 0;
+            case WM_TIMER:
+                GetLocalTime(&g_time);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            case WM_LBUTTONUP:
+            {
+                POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                HandleClick(point);
+                return 0;
+            }
+            case WM_KEYDOWN:
+                if (wParam == VK_ESCAPE && g_panel != PanelNone)
+                {
+                    g_panel = PanelNone;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
+            case WM_PAINT:
+                Paint(hwnd);
+                return 0;
+            case WM_DESTROY:
+                KillTimer(hwnd, CLOCK_TIMER);
+                PostQuitMessage(0);
+                return 0;
+        }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
+{
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = instance;
+    wc.lpfnWndProc = WindowProc;
+    wc.lpszClassName = CLASS_NAME;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+    if (!RegisterClassExW(&wc))
+        return 1;
+
+    const int width = GetSystemMetrics(SM_CXSCREEN);
+    const int height = GetSystemMetrics(SM_CYSCREEN);
+    g_window = CreateWindowExW(WS_EX_APPWINDOW, CLASS_NAME, L"LiberNT Desktop",
+        WS_POPUP | WS_VISIBLE, 0, 0, width, height, nullptr, nullptr, instance, nullptr);
+    if (!g_window)
+        return 2;
+
+    ShowWindow(g_window, SW_SHOW);
+    UpdateWindow(g_window);
+
+    MSG message;
+    while (GetMessageW(&message, nullptr, 0, 0) > 0)
+    {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return static_cast<int>(message.wParam);
+}
