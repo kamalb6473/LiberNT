@@ -34,6 +34,7 @@ namespace
     Panel g_panel = PanelNone;
     SYSTEMTIME g_time = {};
     int g_hoverDockItem = -1;
+    int g_dockPointerX = -1;
 
     RECT MenuRect() { RECT r = {}; r.right = GetSystemMetrics(SM_CXSCREEN); r.bottom = MENU_HEIGHT; return r; }
     RECT DockRect()
@@ -278,11 +279,16 @@ namespace
         const int baseSize = min(52, DOCK_HEIGHT / 2);
         for (int i = 0; i < DOCK_ITEMS; ++i)
         {
-            int size = baseSize;
-            if (g_hoverDockItem == i) size += 16;
-            else if (g_hoverDockItem >= 0 && abs(g_hoverDockItem - i) == 1) size += 7;
             const int centerX = dock.left + slotWidth * i + slotWidth / 2;
-            DrawDockIcon(dc, centerX, dock.top + 8 + (baseSize + 16 - size), size, i);
+            int size = baseSize;
+            if (g_dockPointerX >= 0)
+            {
+                const double distance = fabs(static_cast<double>(g_dockPointerX - centerX));
+                const double influence = min(1.0, distance / (slotWidth * 1.5));
+                const double magnification = (1.0 + cos(influence * 3.141592653589793)) * 0.5;
+                size += static_cast<int>(18.0 * magnification + 0.5);
+            }
+            DrawDockIcon(dc, centerX, dock.top + 8 + (baseSize + 18 - size), size, i);
             RECT label = { centerX - slotWidth / 2, dock.bottom - 25,
                            centerX + slotWidth / 2, dock.bottom - 5 };
             Text(dc, apps[i], label, RGB(38, 40, 48), 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -428,10 +434,13 @@ namespace
                 TrackMouseEvent(&tracking);
                 POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
                 const int item = DockItemAt(point);
-                if (item != g_hoverDockItem)
+                RECT dockRect = DockRect();
+                const bool pointerInDock = PtInRect(&dockRect, point) != FALSE;
+                const int nextPointerX = pointerInDock ? point.x : -1;
+                if (item != g_hoverDockItem || nextPointerX != g_dockPointerX)
                 {
                     g_hoverDockItem = item;
-                    RECT dockRect = DockRect();
+                    g_dockPointerX = nextPointerX;
                     InvalidateRect(hwnd, &dockRect, FALSE);
                 }
                 return 0;
@@ -440,6 +449,7 @@ namespace
                 if (g_hoverDockItem != -1)
                 {
                     g_hoverDockItem = -1;
+                    g_dockPointerX = -1;
                     RECT dockRect = DockRect();
                     InvalidateRect(hwnd, &dockRect, FALSE);
                 }
