@@ -96,10 +96,10 @@ namespace
             g_path[0] = L'\0';
         else if (slash == g_path + 2 && g_path[1] == L':')
         {
-            if (slash[1] == L'\\0')
-                g_path[0] = L'\\0';
+            if (slash[1] == L'\0')
+                g_path[0] = L'\0';
             else
-                slash[1] = L'\\0';
+                slash[1] = L'\0';
         }
         else if (slash == g_path)
             g_path[1] = L'\0';
