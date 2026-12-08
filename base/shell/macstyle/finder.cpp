@@ -752,20 +752,25 @@ namespace
                         case HOME_ID: NavigateSpecialFolder(CSIDL_PROFILE, HOME_ID); return 0;
                         case DESKTOP_ID: NavigateSpecialFolder(CSIDL_DESKTOPDIRECTORY, DESKTOP_ID); return 0;
                         case DOCUMENTS_ID: NavigateSpecialFolder(CSIDL_PERSONAL, DOCUMENTS_ID); return 0;
-                        case DOWNLOADS_ID: NavigateSpecialFolder(CSIDL_PROFILE, -1);
-                            if (g_path[0])
+                        case DOWNLOADS_ID:
+                        {
+                            wchar_t profile[MAX_PATH] = {};
+                            wchar_t downloads[MAX_PATH] = {};
+                            if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr,
+                                                           SHGFP_TYPE_CURRENT, profile)) &&
+                                SUCCEEDED(StringCchPrintfW(downloads, ARRAYSIZE(downloads),
+                                                           L"%s\\Downloads", profile)) &&
+                                GetFileAttributesW(downloads) != INVALID_FILE_ATTRIBUTES &&
+                                (GetFileAttributesW(downloads) & FILE_ATTRIBUTE_DIRECTORY))
                             {
-                                wchar_t downloads[MAX_PATH];
-                                if (SUCCEEDED(StringCchPrintfW(downloads, ARRAYSIZE(downloads), L"%s\\Downloads", g_path)))
-                                {
-                                    SetCurrentPath(downloads);
-                                    SetActiveSidebar(DOWNLOADS_ID);
-                                    RecordNavigation();
-                                    SetWindowTextW(g_pathEdit, g_path);
-                                    PopulateList();
-                                }
+                                SetCurrentPath(downloads);
+                                SetActiveSidebar(DOWNLOADS_ID);
+                                RecordNavigation();
+                                SetWindowTextW(g_pathEdit, g_path);
+                                PopulateList();
                             }
                             return 0;
+                        }
                     }
                 }
                 if (LOWORD(wParam) == SEARCH_ID && HIWORD(wParam) == EN_CHANGE)
