@@ -23,6 +23,8 @@ namespace
     const int DOWNLOADS_ID = 1013;
     const int UP_ID = 1014;
     const int REFRESH_ID = 1015;
+    const int BACK_ID = 1016;
+    const int FORWARD_ID = 1017;
 
     HWND g_window;
     HWND g_pathEdit;
@@ -31,6 +33,8 @@ namespace
     HWND g_sidebar[4];
     HWND g_upButton;
     HWND g_refreshButton;
+    HWND g_backButton;
+    HWND g_forwardButton;
     wchar_t g_path[32768];
     wchar_t g_history[64][32768];
     int g_historyCount = 0;
@@ -207,6 +211,7 @@ namespace
         if (attributes & FILE_ATTRIBUTE_DIRECTORY)
         {
             SetCurrentPath(target);
+            RecordNavigation();
             PopulateList();
         }
         else
@@ -223,6 +228,7 @@ namespace
                                        SHGFP_TYPE_CURRENT, path)))
         {
             SetCurrentPath(path);
+            RecordNavigation();
             SetWindowTextW(g_pathEdit, g_path);
             PopulateList();
         }
@@ -236,10 +242,12 @@ namespace
         const int buttonWidth = 58;
         const int pathHeight = 28;
         const int sidebarWidth = 148;
-        MoveWindow(g_upButton, margin, margin, 54, pathHeight, TRUE);
-        MoveWindow(g_refreshButton, margin + 58, margin, 76, pathHeight, TRUE);
-        MoveWindow(g_pathEdit, margin + 142, margin,
-                   client.right - margin * 4 - 142 - buttonWidth,
+        MoveWindow(g_backButton, margin, margin, 54, pathHeight, TRUE);
+        MoveWindow(g_forwardButton, margin + 58, margin, 62, pathHeight, TRUE);
+        MoveWindow(g_upButton, margin + 124, margin, 42, pathHeight, TRUE);
+        MoveWindow(g_refreshButton, margin + 170, margin, 76, pathHeight, TRUE);
+        MoveWindow(g_pathEdit, margin + 252, margin,
+                   client.right - margin * 4 - 252 - buttonWidth,
                    pathHeight, TRUE);
         MoveWindow(GetDlgItem(hwnd, GO_ID),
                    client.right - margin - buttonWidth, margin,
@@ -274,6 +282,12 @@ namespace
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(UP_ID),
                     instance, nullptr);
+                g_backButton = CreateWindowExW(0, L"BUTTON", L"Back",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(BACK_ID), instance, nullptr);
+                g_forwardButton = CreateWindowExW(0, L"BUTTON", L"Forward",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(FORWARD_ID), instance, nullptr);
                 g_refreshButton = CreateWindowExW(0, L"BUTTON", L"Refresh",
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(REFRESH_ID),
@@ -300,7 +314,7 @@ namespace
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_ID),
                     instance, nullptr);
                 if (!g_pathEdit || !g_fileList || !GetDlgItem(hwnd, GO_ID) ||
-                    !g_upButton || !g_refreshButton || !g_sidebar[0] ||
+                    !g_upButton || !g_refreshButton || !g_backButton || !g_forwardButton || !g_sidebar[0] ||
                     !g_sidebar[1] || !g_sidebar[2] || !g_sidebar[3])
                     return -1;
 
@@ -337,6 +351,8 @@ namespace
                     {
                         case UP_ID: NavigateUp(); return 0;
                         case REFRESH_ID: PopulateList(); return 0;
+                        case BACK_ID: NavigateHistory(-1); return 0;
+                        case FORWARD_ID: NavigateHistory(1); return 0;
                         case HOME_ID: NavigateSpecialFolder(CSIDL_PROFILE); return 0;
                         case DESKTOP_ID: NavigateSpecialFolder(CSIDL_DESKTOPDIRECTORY); return 0;
                         case DOCUMENTS_ID: NavigateSpecialFolder(CSIDL_PERSONAL); return 0;
@@ -347,6 +363,7 @@ namespace
                                 if (SUCCEEDED(StringCchPrintfW(downloads, ARRAYSIZE(downloads), L"%s\\Downloads", g_path)))
                                 {
                                     SetCurrentPath(downloads);
+                                    RecordNavigation();
                                     SetWindowTextW(g_pathEdit, g_path);
                                     PopulateList();
                                 }
@@ -360,8 +377,10 @@ namespace
                     GetWindowTextW(g_pathEdit, path, ARRAYSIZE(path));
                     if (!path[0])
                         g_path[0] = L'\0';
-                    else
+                    else {
                         SetCurrentPath(path);
+                        RecordNavigation();
+                    }
                     SetWindowTextW(g_pathEdit, g_path);
                     PopulateList();
                     return 0;
@@ -381,6 +400,8 @@ namespace
                 g_fileList = nullptr;
                 g_upButton = nullptr;
                 g_refreshButton = nullptr;
+                g_backButton = nullptr;
+                g_forwardButton = nullptr;
                 for (int i = 0; i < 4; ++i) g_sidebar[i] = nullptr;
                 return 0;
         }
