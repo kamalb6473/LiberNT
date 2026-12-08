@@ -28,6 +28,9 @@ namespace
     const int REFRESH_ID = 1015;
     const int BACK_ID = 1016;
     const int FORWARD_ID = 1017;
+    const int SEARCH_ID = 1018;
+    const int ICON_VIEW_ID = 1019;
+    const int LIST_VIEW_ID = 1020;
     const UINT IDM_OPEN = 2001;
     const UINT IDM_COPY_PATH = 2002;
     const UINT IDM_DELETE = 2003;
@@ -59,11 +62,29 @@ namespace
     HWND g_refreshButton;
     HWND g_backButton;
     HWND g_forwardButton;
+    HWND g_searchEdit;
+    HWND g_iconViewButton;
+    HWND g_listViewButton;
+    HIMAGELIST g_largeSystemImages;
+    wchar_t g_searchText[260];
     wchar_t g_path[32768];
     wchar_t g_history[64][32768];
     int g_historyCount = 0;
     int g_historyIndex = -1;
 
+
+    bool MatchesSearch(const wchar_t* name)
+    {
+        if (!g_searchText[0]) return true;
+        const int nameLength = lstrlenW(name);
+        const int searchLength = lstrlenW(g_searchText);
+        if (searchLength > nameLength) return false;
+        for (int i = 0; i <= nameLength - searchLength; ++i)
+            if (CompareStringOrdinal(name + i, searchLength,
+                                     g_searchText, searchLength, TRUE) == CSTR_EQUAL)
+                return true;
+        return false;
+    }
 
     void SetCurrentPath(const wchar_t* path)
     {
@@ -206,7 +227,11 @@ namespace
                     continue;
                 wchar_t drive[] = L"X:\\";
                 drive[0] = letter;
-                { FILETIME empty = {}; AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY, drive, 0, empty); }
+                if (MatchesSearch(drive))
+                {
+                    FILETIME empty = {};
+                    AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY, drive, 0, empty);
+                }
             }
             UpdateStatusText();
             return;
@@ -232,7 +257,8 @@ namespace
         do
         {
             if (!lstrcmpW(data.cFileName, L".") ||
-                !lstrcmpW(data.cFileName, L".."))
+                !lstrcmpW(data.cFileName, L"..") ||
+                !MatchesSearch(data.cFileName))
                 continue;
             wchar_t fullPath[32768];
             if (FAILED(StringCchPrintfW(fullPath, ARRAYSIZE(fullPath),
@@ -476,11 +502,17 @@ namespace
         MoveWindow(g_upButton, margin + 124, toolbarTop, 42, pathHeight, TRUE);
         MoveWindow(g_refreshButton, margin + 170, toolbarTop, 76, pathHeight, TRUE);
         MoveWindow(g_pathEdit, margin + 252, toolbarTop,
-                   client.right - margin * 4 - 252 - buttonWidth,
+                   max(80, goLeft - (margin + 252) - 8),
                    pathHeight, TRUE);
-        MoveWindow(GetDlgItem(hwnd, GO_ID),
-                   client.right - margin - buttonWidth, toolbarTop,
+        const int rightControlsWidth = buttonWidth + 8 + 150 + 8 + 54 + 4 + 54;
+        const int goLeft = client.right - margin - rightControlsWidth;
+        MoveWindow(GetDlgItem(hwnd, GO_ID), goLeft, toolbarTop,
                    buttonWidth, pathHeight, TRUE);
+        MoveWindow(g_searchEdit, goLeft + buttonWidth + 8, toolbarTop, 150, pathHeight, TRUE);
+        MoveWindow(g_iconViewButton, goLeft + buttonWidth + 8 + 150 + 8,
+                   toolbarTop, 54, pathHeight, TRUE);
+        MoveWindow(g_listViewButton, goLeft + buttonWidth + 8 + 150 + 8 + 58,
+                   toolbarTop, 54, pathHeight, TRUE);
         for (int i = 0; i < 4; ++i)
             MoveWindow(g_sidebar[i], margin, toolbarTop + pathHeight + 18 + i * 38,
                        sidebarWidth, 30, TRUE);
@@ -573,6 +605,15 @@ namespace
                 g_forwardButton = CreateWindowExW(0, L"BUTTON", L"Forward",
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(FORWARD_ID), instance, nullptr);
+                g_searchEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(SEARCH_ID), instance, nullptr);
+                g_iconViewButton = CreateWindowExW(0, L"BUTTON", L"Icons",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ICON_VIEW_ID), instance, nullptr);
+                g_listViewButton = CreateWindowExW(0, L"BUTTON", L"List",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_VIEW_ID), instance, nullptr);
                 g_refreshButton = CreateWindowExW(0, L"BUTTON", L"Refresh",
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(REFRESH_ID),
@@ -602,7 +643,8 @@ namespace
                     WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(STATUS_ID), instance, nullptr);
                 if (!g_pathEdit || !g_fileList || !g_statusText || !GetDlgItem(hwnd, GO_ID) ||
-                    !g_upButton || !g_refreshButton || !g_backButton || !g_forwardButton || !g_sidebar[0] ||
+                    !g_upButton || !g_refreshButton || !g_backButton || !g_forwardButton ||
+                    !g_searchEdit || !g_iconViewButton || !g_listViewButton || !g_sidebar[0] ||
                     !g_sidebar[1] || !g_sidebar[2] || !g_sidebar[3])
                     return -1;
 
@@ -639,14 +681,32 @@ namespace
                 SendMessageW(g_refreshButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_backButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_forwardButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_searchEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_iconViewButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_listViewButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SHFILEINFOW imageInfo = {};
                 g_systemImages = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(
                     L"C:\\", 0, &imageInfo, sizeof(imageInfo),
                     SHGFI_SYSICONINDEX | SHGFI_SMALLICON));
                 if (g_systemImages)
                     ListView_SetImageList(g_fileList, g_systemImages, LVSIL_SMALL);
-                SetCurrentPath(L".");
+                SHFILEINFOW largeImageInfo = {};
+                g_largeSystemImages = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(
+                    L"C:\\", 0, &largeImageInfo, sizeof(largeImageInfo),
+                    SHGFI_SYSICONINDEX | SHGFI_LARGEICON));
+                if (g_largeSystemImages)
+                    ListView_SetImageList(g_fileList, g_largeSystemImages, LVSIL_NORMAL);
+                wchar_t homePath[MAX_PATH] = {};
+                if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr,
+                                               SHGFP_TYPE_CURRENT, homePath)))
+                {
+                    SetCurrentPath(homePath);
+                    SetActiveSidebar(HOME_ID);
+                }
+                else
+                    SetCurrentPath(L".");
                 if (g_path[0]) RecordNavigation();
+                ListView_SetView(g_fileList, LV_VIEW_DETAILS);
                 LayoutControls(hwnd);
                 PopulateList();
                 return 0;
@@ -687,6 +747,8 @@ namespace
                         case REFRESH_ID: PopulateList(); return 0;
                         case BACK_ID: NavigateHistory(-1); return 0;
                         case FORWARD_ID: NavigateHistory(1); return 0;
+                        case ICON_VIEW_ID: ListView_SetView(g_fileList, LV_VIEW_ICON); return 0;
+                        case LIST_VIEW_ID: ListView_SetView(g_fileList, LV_VIEW_DETAILS); return 0;
                         case HOME_ID: NavigateSpecialFolder(CSIDL_PROFILE, HOME_ID); return 0;
                         case DESKTOP_ID: NavigateSpecialFolder(CSIDL_DESKTOPDIRECTORY, DESKTOP_ID); return 0;
                         case DOCUMENTS_ID: NavigateSpecialFolder(CSIDL_PERSONAL, DOCUMENTS_ID); return 0;
@@ -705,6 +767,12 @@ namespace
                             }
                             return 0;
                     }
+                }
+                if (LOWORD(wParam) == SEARCH_ID && HIWORD(wParam) == EN_CHANGE)
+                {
+                    GetWindowTextW(g_searchEdit, g_searchText, ARRAYSIZE(g_searchText));
+                    PopulateList();
+                    return 0;
                 }
                 if (LOWORD(wParam) == GO_ID && HIWORD(wParam) == BN_CLICKED)
                 {
@@ -830,6 +898,10 @@ namespace
                 g_refreshButton = nullptr;
                 g_backButton = nullptr;
                 g_forwardButton = nullptr;
+                g_searchEdit = nullptr;
+                g_iconViewButton = nullptr;
+                g_listViewButton = nullptr;
+                g_largeSystemImages = nullptr;
                 for (int i = 0; i < 4; ++i) g_sidebar[i] = nullptr;
                 return 0;
         }
