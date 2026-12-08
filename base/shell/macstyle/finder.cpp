@@ -501,11 +501,11 @@ namespace
         MoveWindow(g_forwardButton, margin + 58, toolbarTop, 62, pathHeight, TRUE);
         MoveWindow(g_upButton, margin + 124, toolbarTop, 42, pathHeight, TRUE);
         MoveWindow(g_refreshButton, margin + 170, toolbarTop, 76, pathHeight, TRUE);
+        const int rightControlsWidth = buttonWidth + 8 + 150 + 8 + 54 + 4 + 54;
+        const int goLeft = client.right - margin - rightControlsWidth;
         MoveWindow(g_pathEdit, margin + 252, toolbarTop,
                    max(80, goLeft - (margin + 252) - 8),
                    pathHeight, TRUE);
-        const int rightControlsWidth = buttonWidth + 8 + 150 + 8 + 54 + 4 + 54;
-        const int goLeft = client.right - margin - rightControlsWidth;
         MoveWindow(GetDlgItem(hwnd, GO_ID), goLeft, toolbarTop,
                    buttonWidth, pathHeight, TRUE);
         MoveWindow(g_searchEdit, goLeft + buttonWidth + 8, toolbarTop, 150, pathHeight, TRUE);
