@@ -8,6 +8,7 @@
 #include <shellapi.h>
 #include <strsafe.h>
 #include <wchar.h>
+#include <shlobj.h>
 
 namespace
 {
@@ -15,10 +16,19 @@ namespace
     const int PATH_ID = 1001;
     const int GO_ID = 1002;
     const int LIST_ID = 1003;
+    const int HOME_ID = 1010;
+    const int DESKTOP_ID = 1011;
+    const int DOCUMENTS_ID = 1012;
+    const int DOWNLOADS_ID = 1013;
+    const int UP_ID = 1014;
+    const int REFRESH_ID = 1015;
 
     HWND g_window;
     HWND g_pathEdit;
     HWND g_fileList;
+    HWND g_sidebar[4];
+    HWND g_upButton;
+    HWND g_refreshButton;
     wchar_t g_path[32768];
 
     void SetCurrentPath(const wchar_t* path)
@@ -153,20 +163,40 @@ namespace
         }
     }
 
+    void NavigateSpecialFolder(int folder)
+    {
+        wchar_t path[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, folder, nullptr,
+                                       SHGFP_TYPE_CURRENT, path)))
+        {
+            SetCurrentPath(path);
+            SetWindowTextW(g_pathEdit, g_path);
+            PopulateList();
+        }
+    }
+
     void LayoutControls(HWND hwnd)
     {
         RECT client;
         GetClientRect(hwnd, &client);
         const int margin = 12;
-        const int buttonWidth = 64;
+        const int buttonWidth = 58;
         const int pathHeight = 28;
-        MoveWindow(g_pathEdit, margin, margin,
-                   client.right - margin * 3 - buttonWidth, pathHeight, TRUE);
+        const int sidebarWidth = 148;
+        MoveWindow(g_upButton, margin, margin, 54, pathHeight, TRUE);
+        MoveWindow(g_refreshButton, margin + 58, margin, 76, pathHeight, TRUE);
+        MoveWindow(g_pathEdit, margin + 142, margin,
+                   client.right - margin * 4 - 142 - buttonWidth,
+                   pathHeight, TRUE);
         MoveWindow(GetDlgItem(hwnd, GO_ID),
                    client.right - margin - buttonWidth, margin,
                    buttonWidth, pathHeight, TRUE);
-        MoveWindow(g_fileList, margin, margin * 2 + pathHeight,
-                   client.right - margin * 2,
+        for (int i = 0; i < 4; ++i)
+            MoveWindow(g_sidebar[i], margin, margin * 2 + pathHeight + i * 38,
+                       sidebarWidth, 30, TRUE);
+        MoveWindow(g_fileList, margin * 2 + sidebarWidth,
+                   margin * 2 + pathHeight,
+                   client.right - sidebarWidth - margin * 3,
                    client.bottom - margin * 3 - pathHeight, TRUE);
     }
 
@@ -187,12 +217,38 @@ namespace
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(GO_ID),
                     instance, nullptr);
+                g_upButton = CreateWindowExW(0, L"BUTTON", L"Up",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(UP_ID),
+                    instance, nullptr);
+                g_refreshButton = CreateWindowExW(0, L"BUTTON", L"Refresh",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(REFRESH_ID),
+                    instance, nullptr);
+                g_sidebar[0] = CreateWindowExW(0, L"BUTTON", L"Home",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(HOME_ID),
+                    instance, nullptr);
+                g_sidebar[1] = CreateWindowExW(0, L"BUTTON", L"Desktop",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(DESKTOP_ID),
+                    instance, nullptr);
+                g_sidebar[2] = CreateWindowExW(0, L"BUTTON", L"Documents",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(DOCUMENTS_ID),
+                    instance, nullptr);
+                g_sidebar[3] = CreateWindowExW(0, L"BUTTON", L"Downloads",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(DOWNLOADS_ID),
+                    instance, nullptr);
                 g_fileList = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
                     LBS_NOTIFY | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_ID),
                     instance, nullptr);
-                if (!g_pathEdit || !g_fileList || !GetDlgItem(hwnd, GO_ID))
+                if (!g_pathEdit || !g_fileList || !GetDlgItem(hwnd, GO_ID) ||
+                    !g_upButton || !g_refreshButton || !g_sidebar[0] ||
+                    !g_sidebar[1] || !g_sidebar[2] || !g_sidebar[3])
                     return -1;
 
                 SetCurrentPath(L".");
@@ -205,6 +261,29 @@ namespace
                     LayoutControls(hwnd);
                 return 0;
             case WM_COMMAND:
+                if (HIWORD(wParam) == BN_CLICKED)
+                {
+                    switch (LOWORD(wParam))
+                    {
+                        case UP_ID: NavigateUp(); return 0;
+                        case REFRESH_ID: PopulateList(); return 0;
+                        case HOME_ID: NavigateSpecialFolder(CSIDL_PROFILE); return 0;
+                        case DESKTOP_ID: NavigateSpecialFolder(CSIDL_DESKTOPDIRECTORY); return 0;
+                        case DOCUMENTS_ID: NavigateSpecialFolder(CSIDL_PERSONAL); return 0;
+                        case DOWNLOADS_ID: NavigateSpecialFolder(CSIDL_PROFILE); 
+                            if (g_path[0])
+                            {
+                                wchar_t downloads[MAX_PATH];
+                                if (SUCCEEDED(StringCchPrintfW(downloads, ARRAYSIZE(downloads), L"%s\\Downloads", g_path)))
+                                {
+                                    SetCurrentPath(downloads);
+                                    SetWindowTextW(g_pathEdit, g_path);
+                                    PopulateList();
+                                }
+                            }
+                            return 0;
+                    }
+                }
                 if (LOWORD(wParam) == GO_ID && HIWORD(wParam) == BN_CLICKED)
                 {
                     wchar_t path[32768];
@@ -228,6 +307,9 @@ namespace
                 g_window = nullptr;
                 g_pathEdit = nullptr;
                 g_fileList = nullptr;
+                g_upButton = nullptr;
+                g_refreshButton = nullptr;
+                for (int i = 0; i < 4; ++i) g_sidebar[i] = nullptr;
                 return 0;
         }
         return DefWindowProcW(hwnd, message, wParam, lParam);
