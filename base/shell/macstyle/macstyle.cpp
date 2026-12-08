@@ -414,8 +414,7 @@ namespace
 
     void HandleClick(POINT point)
     {
-        RECT dock = DockRect();
-        RECT menu = MenuRect();
+        RECT dock = DockDisplayRect();
         if (point.y < MENU_HEIGHT)
         {
             if (point.x > GetSystemMetrics(SM_CXSCREEN) - 170)
@@ -424,11 +423,8 @@ namespace
             else
                 g_panel = g_panel == PanelApplications ? PanelNone : PanelApplications;
         }
-        else
+        else if (PtInRect(&dock, point))
         {
-            RECT visibleDock = DockDisplayRect();
-            if (PtInRect(&visibleDock, point))
-            {
             const int slot = DockItemAt(point);
             switch (slot)
             {
@@ -438,9 +434,8 @@ namespace
                 case 3: g_panel = PanelCalendar; break;
                 case 4: g_panel = PanelApplications; break;
             }
-            }
         }
-        if (g_panel == PanelApplications)
+        else if (g_panel == PanelApplications)
         {
             RECT panel = { GetSystemMetrics(SM_CXSCREEN) - 310, MENU_HEIGHT + 8,
                            GetSystemMetrics(SM_CXSCREEN) - 12, MENU_HEIGHT + 330 };
@@ -454,7 +449,7 @@ namespace
                     InvalidateRect(g_window, nullptr, FALSE);
                     return;
                 }
-                int item = (point.y - firstItemTop) / 38;
+                const int item = (point.y - firstItemTop) / 38;
                 switch (item)
                 {
                     case 0: LaunchFileManager(); break;
