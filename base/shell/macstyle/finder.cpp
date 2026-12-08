@@ -174,11 +174,30 @@ namespace
         return g_sortAscending ? result : -result;
     }
 
+    void UpdateSortHeader()
+    {
+        if (!g_fileList) return;
+        HWND header = ListView_GetHeader(g_fileList);
+        if (!header) return;
+        const int columnCount = Header_GetItemCount(header);
+        for (int index = 0; index < columnCount; ++index)
+        {
+            HDITEMW item = {};
+            item.mask = HDI_FORMAT;
+            if (!Header_GetItem(header, index, &item)) continue;
+            item.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+            if (index == g_sortColumn)
+                item.fmt |= g_sortAscending ? HDF_SORTUP : HDF_SORTDOWN;
+            Header_SetItem(header, index, &item);
+        }
+    }
+
     void SortList(int column)
     {
         if (g_sortColumn == column) g_sortAscending = !g_sortAscending;
         else { g_sortColumn = column; g_sortAscending = true; }
         ListView_SortItems(g_fileList, CompareFinderItems, 0);
+        UpdateSortHeader();
     }
 
     void AddListItem(const wchar_t* name, DWORD attributes, const wchar_t* fullPath, ULONGLONG size, const FILETIME& modified)
@@ -733,6 +752,7 @@ namespace
                 column.pszText = const_cast<LPWSTR>(L"Date Modified");
                 column.cx = 140;
                 ListView_InsertColumn(g_fileList, 3, &column);
+                UpdateSortHeader();
                 for (int controlIndex = 0; controlIndex < 4; ++controlIndex)
                     SendMessageW(g_sidebar[controlIndex], WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_pathEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
