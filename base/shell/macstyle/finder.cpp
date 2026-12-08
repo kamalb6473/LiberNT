@@ -10,6 +10,7 @@
 #include <wchar.h>
 #include <shlobj.h>
 #include <commctrl.h>
+#include <windowsx.h>
 
 namespace
 {
@@ -301,7 +302,7 @@ namespace
         operation.hwnd = g_window;
         operation.wFunc = FO_DELETE;
         operation.pFrom = operationPath;
-        operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        operation.fFlags = FOF_ALLOWUNDO | FOF_NOERRORUI;
         if (SHFileOperationW(&operation) == 0 && !operation.fAnyOperationsAborted)
             PopulateList();
     }
