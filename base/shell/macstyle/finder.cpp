@@ -155,9 +155,17 @@ namespace
                 ShowWindow(g_emptyStateText, SW_HIDE);
         }
 
-        wchar_t status[128] = {};
-        if (selectedCount)
-            StringCchPrintfW(status, ARRAYSIZE(status), L"%d items     %d selected", itemCount, selectedCount);
+        wchar_t status[160] = {};
+        if (selectedCount && g_showHiddenFiles)
+            StringCchPrintfW(status, ARRAYSIZE(status),
+                             L"%d items     %d selected     Hidden files shown",
+                             itemCount, selectedCount);
+        else if (selectedCount)
+            StringCchPrintfW(status, ARRAYSIZE(status), L"%d items     %d selected",
+                             itemCount, selectedCount);
+        else if (g_showHiddenFiles)
+            StringCchPrintfW(status, ARRAYSIZE(status),
+                             L"%d items     Hidden files shown", itemCount);
         else
             StringCchPrintfW(status, ARRAYSIZE(status), L"%d items", itemCount);
         SetWindowTextW(g_statusText, status);
