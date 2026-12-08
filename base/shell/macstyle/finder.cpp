@@ -623,6 +623,19 @@ namespace
                 break;
             case WM_NOTIFY:
                 if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
+                    reinterpret_cast<LPNMHDR>(lParam)->code == LVN_KEYDOWN)
+                {
+                    NMLVKEYDOWN* key = reinterpret_cast<NMLVKEYDOWN*>(lParam);
+                    if (key->wVKey == VK_F2)
+                    {
+                        int row = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
+                        if (row >= 0) ListView_EditLabel(g_fileList, row);
+                        return 0;
+                    }
+                    if (key->wVKey == VK_RETURN) { NavigateToSelection(); return 0; }
+                    if (key->wVKey == VK_BACK) { NavigateUp(); return 0; }
+                }
+                if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
                     reinterpret_cast<LPNMHDR>(lParam)->code == NM_CUSTOMDRAW)
                 {
                     NMLVCUSTOMDRAW* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
