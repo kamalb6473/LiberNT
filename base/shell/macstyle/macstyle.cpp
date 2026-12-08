@@ -122,7 +122,7 @@ namespace
                                       31, 31, 30, 31, 30, 31 };
             const int days = monthDays[g_time.wMonth - 1];
             const wchar_t* weekdays[] = { L"Su", L"Mo", L"Tu", L"We", L"Th", L"Fr", L"Sa" };
-            RECT grid = { panel.left + 18, panel.top + 168, panel.right - 18, panel.top + 316 };
+            RECT grid = { panel.left + 18, panel.top + 180, panel.right - 18, panel.top + 316 };
             const int cellWidth = (grid.right - grid.left) / 7;
             RECT cell = {};
             for (int column = 0; column < 7; ++column)
