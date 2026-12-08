@@ -13,6 +13,7 @@
 #include <strsafe.h>
 #include <math.h>
 #include <stdlib.h>
+#include <wchar.h>
 
 namespace
 {
@@ -88,6 +89,9 @@ namespace
                 }
             }
         }
+
+        if (path[0] && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+            path[0] = L'\0';
 
         if (!path[0])
         {
