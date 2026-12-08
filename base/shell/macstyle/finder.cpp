@@ -45,6 +45,8 @@ namespace
     HBRUSH g_sidebarBrush;
     HBRUSH g_editBrush;
     HBRUSH g_listBrush;
+    HBRUSH g_sidebarActiveBrush;
+    int g_activeSidebar = -1;
 
     HWND g_window;
     HWND g_pathEdit;
@@ -77,6 +79,7 @@ namespace
             return;
 
         StringCchCopyW(g_path, ARRAYSIZE(g_path), fullPath);
+        g_activeSidebar = -1;
         SetWindowTextW(g_pathEdit, g_path);
     }
 
@@ -311,13 +314,21 @@ namespace
         }
     }
 
-    void NavigateSpecialFolder(int folder)
+    void SetActiveSidebar(int controlId)
+    {
+        g_activeSidebar = controlId;
+        for (int i = 0; i < 4; ++i)
+            InvalidateRect(g_sidebar[i], nullptr, TRUE);
+    }
+
+    void NavigateSpecialFolder(int folder, int controlId)
     {
         wchar_t path[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(nullptr, folder, nullptr,
                                        SHGFP_TYPE_CURRENT, path)))
         {
             SetCurrentPath(path);
+            SetActiveSidebar(controlId);
             RecordNavigation();
             SetWindowTextW(g_pathEdit, g_path);
             PopulateList();
@@ -532,19 +543,19 @@ namespace
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(REFRESH_ID),
                     instance, nullptr);
                 g_sidebar[0] = CreateWindowExW(0, L"BUTTON", L"Home",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(HOME_ID),
                     instance, nullptr);
                 g_sidebar[1] = CreateWindowExW(0, L"BUTTON", L"Desktop",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(DESKTOP_ID),
                     instance, nullptr);
                 g_sidebar[2] = CreateWindowExW(0, L"BUTTON", L"Documents",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(DOCUMENTS_ID),
                     instance, nullptr);
                 g_sidebar[3] = CreateWindowExW(0, L"BUTTON", L"Downloads",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(DOWNLOADS_ID),
                     instance, nullptr);
                 g_fileList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
@@ -558,6 +569,7 @@ namespace
                     return -1;
 
                 g_sidebarBrush = CreateSolidBrush(RGB(242, 243, 247));
+                g_sidebarActiveBrush = CreateSolidBrush(RGB(220, 231, 249));
                 g_editBrush = CreateSolidBrush(RGB(255, 255, 255));
                 g_listBrush = CreateSolidBrush(RGB(255, 255, 255));
                 g_uiFont = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -603,9 +615,11 @@ namespace
             case WM_CTLCOLORBTN:
             {
                 HDC dc = reinterpret_cast<HDC>(wParam);
-                SetBkColor(dc, RGB(242, 243, 247));
-                SetTextColor(dc, RGB(45, 48, 58));
-                return reinterpret_cast<LRESULT>(g_sidebarBrush);
+                HWND button = reinterpret_cast<HWND>(lParam);
+                const bool active = GetDlgCtrlID(button) == g_activeSidebar;
+                SetBkColor(dc, active ? RGB(220, 231, 249) : RGB(242, 243, 247));
+                SetTextColor(dc, active ? RGB(28, 65, 116) : RGB(45, 48, 58));
+                return reinterpret_cast<LRESULT>(active ? g_sidebarActiveBrush : g_sidebarBrush);
             }
             case WM_CTLCOLOREDIT:
             {
@@ -627,16 +641,17 @@ namespace
                         case REFRESH_ID: PopulateList(); return 0;
                         case BACK_ID: NavigateHistory(-1); return 0;
                         case FORWARD_ID: NavigateHistory(1); return 0;
-                        case HOME_ID: NavigateSpecialFolder(CSIDL_PROFILE); return 0;
-                        case DESKTOP_ID: NavigateSpecialFolder(CSIDL_DESKTOPDIRECTORY); return 0;
-                        case DOCUMENTS_ID: NavigateSpecialFolder(CSIDL_PERSONAL); return 0;
-                        case DOWNLOADS_ID: NavigateSpecialFolder(CSIDL_PROFILE); 
+                        case HOME_ID: NavigateSpecialFolder(CSIDL_PROFILE, HOME_ID); return 0;
+                        case DESKTOP_ID: NavigateSpecialFolder(CSIDL_DESKTOPDIRECTORY, DESKTOP_ID); return 0;
+                        case DOCUMENTS_ID: NavigateSpecialFolder(CSIDL_PERSONAL, DOCUMENTS_ID); return 0;
+                        case DOWNLOADS_ID: NavigateSpecialFolder(CSIDL_PROFILE, -1);
                             if (g_path[0])
                             {
                                 wchar_t downloads[MAX_PATH];
                                 if (SUCCEEDED(StringCchPrintfW(downloads, ARRAYSIZE(downloads), L"%s\\Downloads", g_path)))
                                 {
                                     SetCurrentPath(downloads);
+                                    SetActiveSidebar(DOWNLOADS_ID);
                                     RecordNavigation();
                                     SetWindowTextW(g_pathEdit, g_path);
                                     PopulateList();
@@ -752,6 +767,7 @@ namespace
                 if (g_fileList) ClearListItems();
                 if (g_uiFont) { DeleteObject(g_uiFont); g_uiFont = nullptr; }
                 if (g_sidebarBrush) { DeleteObject(g_sidebarBrush); g_sidebarBrush = nullptr; }
+                if (g_sidebarActiveBrush) { DeleteObject(g_sidebarActiveBrush); g_sidebarActiveBrush = nullptr; }
                 if (g_editBrush) { DeleteObject(g_editBrush); g_editBrush = nullptr; }
                 if (g_listBrush) { DeleteObject(g_listBrush); g_listBrush = nullptr; }
                 g_window = nullptr;
