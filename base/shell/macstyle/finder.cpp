@@ -85,7 +85,7 @@ namespace
             {
                 if (!(drives & (1u << (letter - L'A'))))
                     continue;
-                wchar_t drive[] = L"X:\\\\";
+                wchar_t drive[] = L"X:\\";
                 drive[0] = letter;
                 AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY, drive);
             }
@@ -94,7 +94,7 @@ namespace
 
         AddListItem(L"..", FILE_ATTRIBUTE_DIRECTORY, g_path);
         wchar_t pattern[32768];
-        if (FAILED(StringCchPrintfW(pattern, ARRAYSIZE(pattern), L"%s\\\\*",
+        if (FAILED(StringCchPrintfW(pattern, ARRAYSIZE(pattern), L"%s\\*",
                                      g_path)))
             return;
 
@@ -110,7 +110,7 @@ namespace
                 continue;
             wchar_t fullPath[32768];
             if (FAILED(StringCchPrintfW(fullPath, ARRAYSIZE(fullPath),
-                                         L"%s\\\\%s", g_path, data.cFileName)))
+                                         L"%s\\%s", g_path, data.cFileName)))
                 continue;
             AddListItem(data.cFileName, data.dwFileAttributes, fullPath);
         } while (FindNextFileW(search, &data));
@@ -266,9 +266,9 @@ namespace
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(DOWNLOADS_ID),
                     instance, nullptr);
-                g_fileList = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
+                g_fileList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
-                    LBS_NOTIFY | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
+                    LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_ID),
                     instance, nullptr);
                 if (!g_pathEdit || !g_fileList || !GetDlgItem(hwnd, GO_ID) ||
@@ -276,6 +276,22 @@ namespace
                     !g_sidebar[1] || !g_sidebar[2] || !g_sidebar[3])
                     return -1;
 
+                ListView_SetExtendedListViewStyle(g_fileList,
+                    LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+                LVCOLUMNW column = {};
+                column.mask = LVCF_TEXT | LVCF_WIDTH;
+                column.pszText = const_cast<LPWSTR>(L"Name");
+                column.cx = 390;
+                ListView_InsertColumn(g_fileList, 0, &column);
+                column.pszText = const_cast<LPWSTR>(L"Type");
+                column.cx = 120;
+                ListView_InsertColumn(g_fileList, 1, &column);
+                SHFILEINFOW imageInfo = {};
+                g_systemImages = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(
+                    L"C:\\", 0, &imageInfo, sizeof(imageInfo),
+                    SHGFI_SYSICONINDEX | SHGFI_SMALLICON));
+                if (g_systemImages)
+                    ListView_SetImageList(g_fileList, g_systemImages, LVSIL_SMALL);
                 SetCurrentPath(L".");
                 LayoutControls(hwnd);
                 PopulateList();
@@ -321,12 +337,6 @@ namespace
                     PopulateList();
                     return 0;
                 }
-                if (LOWORD(wParam) == LIST_ID &&
-                    HIWORD(wParam) == LBN_DBLCLK)
-                {
-                    NavigateToSelection();
-                    return 0;
-                }
                 break;
             case WM_NOTIFY:
                 if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
@@ -351,6 +361,10 @@ namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
+    INITCOMMONCONTROLSEX controls = {};
+    controls.dwSize = sizeof(controls);
+    controls.dwICC = ICC_LISTVIEW_CLASSES;
+    InitCommonControlsEx(&controls);
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
     wc.hInstance = instance;
