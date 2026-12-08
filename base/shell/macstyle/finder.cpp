@@ -140,6 +140,9 @@ namespace
 
     void RecordNavigation()
     {
+        if (g_historyIndex >= 0 && g_historyIndex < g_historyCount &&
+            lstrcmpiW(g_history[g_historyIndex], g_path) == 0)
+            return;
         if (g_historyIndex + 1 < g_historyCount)
             g_historyCount = g_historyIndex + 1;
         if (g_historyCount == 64) {
@@ -212,6 +215,7 @@ namespace
         if (!g_path[0] && lstrlenW(name) == 3 && name[1] == L':')
         {
             SetCurrentPath(name);
+            RecordNavigation();
             PopulateList();
             return;
         }
