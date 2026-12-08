@@ -29,6 +29,18 @@ namespace
     const UINT IDM_OPEN = 2001;
     const UINT IDM_COPY_PATH = 2002;
     const UINT IDM_DELETE = 2003;
+    const UINT IDM_RENAME = 2004;
+
+    struct FinderItemData
+    {
+        DWORD attributes;
+        ULONGLONG size;
+        FILETIME modified;
+        wchar_t name[1];
+    };
+    int g_sortColumn = 0;
+    bool g_sortAscending = true;
+    HFONT g_uiFont;
 
     HWND g_window;
     HWND g_pathEdit;
@@ -64,6 +76,47 @@ namespace
         SetWindowTextW(g_pathEdit, g_path);
     }
 
+    void ClearListItems()
+    {
+        for (int i = 0; i < ListView_GetItemCount(g_fileList); ++i)
+        {
+            LVITEMW item = {};
+            item.iItem = i;
+            item.mask = LVIF_PARAM;
+            if (ListView_GetItem(g_fileList, &item) && item.lParam)
+                HeapFree(GetProcessHeap(), 0, reinterpret_cast<void*>(item.lParam));
+        }
+        ClearListItems();
+    }
+
+    int CALLBACK CompareFinderItems(LPARAM leftValue, LPARAM rightValue, LPARAM)
+    {
+        const FinderItemData* left = reinterpret_cast<const FinderItemData*>(leftValue);
+        const FinderItemData* right = reinterpret_cast<const FinderItemData*>(rightValue);
+        if (!left || !right) return 0;
+        int result = 0;
+        const bool leftDirectory = (left->attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        const bool rightDirectory = (right->attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (leftDirectory != rightDirectory)
+            result = leftDirectory ? -1 : 1;
+        else if (g_sortColumn == 0)
+            result = lstrcmpiW(left->name, right->name);
+        else if (g_sortColumn == 1)
+            result = leftDirectory == rightDirectory ? 0 : (leftDirectory ? -1 : 1);
+        else if (g_sortColumn == 2)
+            result = left->size < right->size ? -1 : left->size > right->size ? 1 : 0;
+        else
+            result = CompareFileTime(&left->modified, &right->modified);
+        return g_sortAscending ? result : -result;
+    }
+
+    void SortList(int column)
+    {
+        if (g_sortColumn == column) g_sortAscending = !g_sortAscending;
+        else { g_sortColumn = column; g_sortAscending = true; }
+        ListView_SortItems(g_fileList, CompareFinderItems, 0);
+    }
+
     void AddListItem(const wchar_t* name, DWORD attributes, const wchar_t* fullPath, ULONGLONG size, const FILETIME& modified)
     {
         SHFILEINFOW info = {};
@@ -72,11 +125,20 @@ namespace
         if (SHGetFileInfoW(fullPath, attributes, &info, sizeof(info), flags))
             imageIndex = info.iIcon;
 
+        const size_t nameBytes = (lstrlenW(name) + 1) * sizeof(wchar_t);
+        FinderItemData* data = static_cast<FinderItemData*>(HeapAlloc(
+            GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(FinderItemData) + nameBytes));
+        if (!data) return;
+        data->attributes = attributes;
+        data->size = size;
+        data->modified = modified;
+        StringCchCopyW(data->name, nameBytes / sizeof(wchar_t), name);
+
         LVITEMW item = {};
         item.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_PARAM;
         item.iItem = ListView_GetItemCount(g_fileList);
         item.iImage = imageIndex;
-        item.lParam = static_cast<LPARAM>(attributes);
+        item.lParam = reinterpret_cast<LPARAM>(data);
         item.pszText = const_cast<LPWSTR>(name);
         int row = ListView_InsertItem(g_fileList, &item);
         if (row >= 0)
@@ -97,6 +159,8 @@ namespace
                                nullptr, dateText, ARRAYSIZE(dateText));
             ListView_SetItemText(g_fileList, row, 3, dateText);
         }
+        else
+            HeapFree(GetProcessHeap(), 0, data);
     }
 
     void PopulateList()
@@ -209,7 +273,8 @@ namespace
         if (!ListView_GetItem(g_fileList, &item))
             return;
 
-        DWORD attributes = static_cast<DWORD>(item.lParam);
+        FinderItemData* selectedData = reinterpret_cast<FinderItemData*>(item.lParam);
+        DWORD attributes = selectedData ? selectedData->attributes : 0;
         if (!lstrcmpW(name, L".."))
         {
             NavigateUp();
@@ -267,7 +332,7 @@ namespace
         item.cchTextMax = ARRAYSIZE(name);
         if (!ListView_GetItem(g_fileList, &item) || !name[0] ||
             !lstrcmpW(name, L"..")) return false;
-        return SUCCEEDED(StringCchPrintfW(target, targetCount, L"%s\\\\%s", g_path, name));
+        return SUCCEEDED(StringCchPrintfW(target, targetCount, L"%s\\%s", g_path, name));
     }
 
     void CopySelectedPath()
@@ -290,6 +355,17 @@ namespace
             else GlobalFree(memory);
         }
         CloseClipboard();
+    }
+
+    void RenameSelectedItem(const wchar_t* newName)
+    {
+        if (!newName || !*newName || !lstrcmpW(newName, L".") ||
+            !lstrcmpW(newName, L"..") || wcschr(newName, L'\\\\') ||
+            wcschr(newName, L'/') || wcschr(newName, L':')) return;
+        wchar_t oldPath[32768] = {}, newPath[32768] = {};
+        if (!GetSelectedPath(oldPath, ARRAYSIZE(oldPath))) return;
+        if (FAILED(StringCchPrintfW(newPath, ARRAYSIZE(newPath), L"%s\\\\%s", g_path, newName))) return;
+        if (MoveFileW(oldPath, newPath)) PopulateList();
     }
 
     void DeleteSelectedItem()
@@ -334,6 +410,7 @@ namespace
         HMENU menu = CreatePopupMenu();
         if (!menu) return;
         AppendMenuW(menu, MF_STRING, IDM_OPEN, L"Open");
+        AppendMenuW(menu, MF_STRING, IDM_RENAME, L"Rename");
         AppendMenuW(menu, MF_STRING, IDM_COPY_PATH, L"Copy Path");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_DELETE, L"Move to Recycle Bin");
@@ -343,6 +420,7 @@ namespace
         switch (command)
         {
             case IDM_OPEN: NavigateToSelection(); break;
+            case IDM_RENAME: ListView_EditLabel(g_fileList, ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED)); break;
             case IDM_COPY_PATH: CopySelectedPath(); break;
             case IDM_DELETE: DeleteSelectedItem(); break;
         }
@@ -424,7 +502,7 @@ namespace
                     instance, nullptr);
                 g_fileList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
-                    LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                    LVS_REPORT | LVS_EDITLABELS | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_ID),
                     instance, nullptr);
                 if (!g_pathEdit || !g_fileList || !GetDlgItem(hwnd, GO_ID) ||
@@ -432,6 +510,10 @@ namespace
                     !g_sidebar[1] || !g_sidebar[2] || !g_sidebar[3])
                     return -1;
 
+                g_uiFont = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                    CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 ListView_SetExtendedListViewStyle(g_fileList,
                     LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
                 LVCOLUMNW column = {};
@@ -448,6 +530,14 @@ namespace
                 column.pszText = const_cast<LPWSTR>(L"Date Modified");
                 column.cx = 140;
                 ListView_InsertColumn(g_fileList, 3, &column);
+                for (int controlIndex = 0; controlIndex < 4; ++controlIndex)
+                    SendMessageW(g_sidebar[controlIndex], WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_pathEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(GetDlgItem(hwnd, GO_ID), WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_upButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_refreshButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_backButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_forwardButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SHFILEINFOW imageInfo = {};
                 g_systemImages = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(
                     L"C:\\", 0, &imageInfo, sizeof(imageInfo),
@@ -506,6 +596,14 @@ namespace
                     return 0;
                 }
                 break;
+            case WM_KEYDOWN:
+                if (wParam == VK_F2 && GetFocus() == g_fileList)
+                {
+                    int row = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
+                    if (row >= 0) ListView_EditLabel(g_fileList, row);
+                    return 0;
+                }
+                break;
             case WM_CONTEXTMENU:
                 if (reinterpret_cast<HWND>(wParam) == g_fileList)
                 {
@@ -516,6 +614,34 @@ namespace
                 break;
             case WM_NOTIFY:
                 if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
+                    reinterpret_cast<LPNMHDR>(lParam)->code == LVN_COLUMNCLICK)
+                {
+                    NMLISTVIEW* click = reinterpret_cast<NMLISTVIEW*>(lParam);
+                    SortList(click->iSubItem);
+                    return 0;
+                }
+                if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
+                    reinterpret_cast<LPNMHDR>(lParam)->code == LVN_ENDLABELEDITW)
+                {
+                    NMLVDISPINFOW* edit = reinterpret_cast<NMLVDISPINFOW*>(lParam);
+                    if (edit->item.pszText && edit->item.pszText[0])
+                    {
+                        int row = edit->item.iItem;
+                        wchar_t oldName[32768] = {};
+                        ListView_GetItemText(g_fileList, row, 0, oldName, ARRAYSIZE(oldName));
+                        LVITEMW selected = {};
+                        selected.iItem = row; selected.mask = LVIF_PARAM;
+                        if (ListView_GetItem(g_fileList, &selected))
+                        {
+                            wchar_t oldPath[32768] = {}, newPath[32768] = {};
+                            if (g_path[0] && SUCCEEDED(StringCchPrintfW(oldPath, ARRAYSIZE(oldPath), L"%s\\\\%s", g_path, oldName)) &&
+                                SUCCEEDED(StringCchPrintfW(newPath, ARRAYSIZE(newPath), L"%s\\\\%s", g_path, edit->item.pszText)) &&
+                                MoveFileW(oldPath, newPath)) PopulateList();
+                        }
+                    }
+                    return 0;
+                }
+                if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
                     reinterpret_cast<LPNMHDR>(lParam)->code == NM_DBLCLK)
                 {
                     NavigateToSelection();
@@ -523,6 +649,8 @@ namespace
                 }
                 break;
             case WM_DESTROY:
+                if (g_fileList) ClearListItems();
+                if (g_uiFont) { DeleteObject(g_uiFont); g_uiFont = nullptr; }
                 g_window = nullptr;
                 g_pathEdit = nullptr;
                 g_fileList = nullptr;
