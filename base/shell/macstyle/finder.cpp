@@ -169,7 +169,7 @@ namespace
 
     void PopulateList()
     {
-        ListView_DeleteAllItems(g_fileList);
+        ClearListItems();
         if (!g_path[0])
         {
             const DWORD drives = GetLogicalDrives();
@@ -432,12 +432,9 @@ namespace
         MoveWindow(g_forwardButton, margin + 58, toolbarTop, 62, pathHeight, TRUE);
         MoveWindow(g_upButton, margin + 124, toolbarTop, 42, pathHeight, TRUE);
         MoveWindow(g_refreshButton, margin + 170, toolbarTop, 76, pathHeight, TRUE);
-        MoveWindow(g_pathEdit, margin + 252, margin,
+        MoveWindow(g_pathEdit, margin + 252, toolbarTop,
                    client.right - margin * 4 - 252 - buttonWidth,
                    pathHeight, TRUE);
-        SetWindowPos(g_pathEdit, nullptr, margin + 252, toolbarTop,
-                     client.right - margin * 4 - 252 - buttonWidth, pathHeight,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
         MoveWindow(GetDlgItem(hwnd, GO_ID),
                    client.right - margin - buttonWidth, toolbarTop,
                    buttonWidth, pathHeight, TRUE);
@@ -521,7 +518,7 @@ namespace
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(GO_ID),
                     instance, nullptr);
                 g_upButton = CreateWindowExW(0, L"BUTTON", L"Up",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(UP_ID),
                     instance, nullptr);
                 g_backButton = CreateWindowExW(0, L"BUTTON", L"Back",
