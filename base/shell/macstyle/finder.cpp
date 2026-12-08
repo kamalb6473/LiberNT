@@ -41,6 +41,9 @@ namespace
     int g_sortColumn = 0;
     bool g_sortAscending = true;
     HFONT g_uiFont;
+    HBRUSH g_sidebarBrush;
+    HBRUSH g_editBrush;
+    HBRUSH g_listBrush;
 
     HWND g_window;
     HWND g_pathEdit;
@@ -456,7 +459,7 @@ namespace
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(PATH_ID),
                     instance, nullptr);
                 CreateWindowExW(0, L"BUTTON", L"Go",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(GO_ID),
                     instance, nullptr);
                 g_upButton = CreateWindowExW(0, L"BUTTON", L"Up",
@@ -499,6 +502,9 @@ namespace
                     !g_sidebar[1] || !g_sidebar[2] || !g_sidebar[3])
                     return -1;
 
+                g_sidebarBrush = CreateSolidBrush(RGB(242, 243, 247));
+                g_editBrush = CreateSolidBrush(RGB(255, 255, 255));
+                g_listBrush = CreateSolidBrush(RGB(255, 255, 255));
                 g_uiFont = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                     CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
@@ -538,6 +544,20 @@ namespace
                 LayoutControls(hwnd);
                 PopulateList();
                 return 0;
+            }
+            case WM_CTLCOLORBTN:
+            {
+                HDC dc = reinterpret_cast<HDC>(wParam);
+                SetBkColor(dc, RGB(242, 243, 247));
+                SetTextColor(dc, RGB(45, 48, 58));
+                return reinterpret_cast<LRESULT>(g_sidebarBrush);
+            }
+            case WM_CTLCOLOREDIT:
+            {
+                HDC dc = reinterpret_cast<HDC>(wParam);
+                SetBkColor(dc, RGB(255, 255, 255));
+                SetTextColor(dc, RGB(35, 38, 46));
+                return reinterpret_cast<LRESULT>(g_editBrush);
             }
             case WM_SIZE:
                 if (g_pathEdit && g_fileList)
@@ -603,6 +623,26 @@ namespace
                 break;
             case WM_NOTIFY:
                 if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
+                    reinterpret_cast<LPNMHDR>(lParam)->code == NM_CUSTOMDRAW)
+                {
+                    NMLVCUSTOMDRAW* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
+                    if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                    if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
+                    {
+                        if (draw->nmcd.uItemState & CDIS_SELECTED)
+                        {
+                            draw->clrText = RGB(25, 45, 75);
+                            draw->clrTextBk = RGB(205, 224, 250);
+                        }
+                        else
+                        {
+                            draw->clrText = RGB(42, 45, 53);
+                            draw->clrTextBk = RGB(255, 255, 255);
+                        }
+                        return CDRF_NEWFONT;
+                    }
+                }
+                if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
                     reinterpret_cast<LPNMHDR>(lParam)->code == LVN_COLUMNCLICK)
                 {
                     NMLISTVIEW* click = reinterpret_cast<NMLISTVIEW*>(lParam);
@@ -613,7 +653,10 @@ namespace
                     reinterpret_cast<LPNMHDR>(lParam)->code == LVN_ENDLABELEDITW)
                 {
                     NMLVDISPINFOW* edit = reinterpret_cast<NMLVDISPINFOW*>(lParam);
-                    if (edit->item.pszText && edit->item.pszText[0])
+                    if (edit->item.pszText && edit->item.pszText[0] &&
+                        !wcschr(edit->item.pszText, L'\\\\') &&
+                        !wcschr(edit->item.pszText, L'/') &&
+                        !wcschr(edit->item.pszText, L':'))
                     {
                         int row = edit->item.iItem;
                         wchar_t oldName[32768] = {};
@@ -640,6 +683,9 @@ namespace
             case WM_DESTROY:
                 if (g_fileList) ClearListItems();
                 if (g_uiFont) { DeleteObject(g_uiFont); g_uiFont = nullptr; }
+                if (g_sidebarBrush) { DeleteObject(g_sidebarBrush); g_sidebarBrush = nullptr; }
+                if (g_editBrush) { DeleteObject(g_editBrush); g_editBrush = nullptr; }
+                if (g_listBrush) { DeleteObject(g_listBrush); g_listBrush = nullptr; }
                 g_window = nullptr;
                 g_pathEdit = nullptr;
                 g_fileList = nullptr;
