@@ -759,15 +759,18 @@ namespace
                             if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr,
                                                            SHGFP_TYPE_CURRENT, profile)) &&
                                 SUCCEEDED(StringCchPrintfW(downloads, ARRAYSIZE(downloads),
-                                                           L"%s\\Downloads", profile)) &&
-                                GetFileAttributesW(downloads) != INVALID_FILE_ATTRIBUTES &&
-                                (GetFileAttributesW(downloads) & FILE_ATTRIBUTE_DIRECTORY))
+                                                           L"%s\\Downloads", profile)))
                             {
-                                SetCurrentPath(downloads);
-                                SetActiveSidebar(DOWNLOADS_ID);
-                                RecordNavigation();
-                                SetWindowTextW(g_pathEdit, g_path);
-                                PopulateList();
+                                const DWORD attributes = GetFileAttributesW(downloads);
+                                if (attributes != INVALID_FILE_ATTRIBUTES &&
+                                    (attributes & FILE_ATTRIBUTE_DIRECTORY))
+                                {
+                                    SetCurrentPath(downloads);
+                                    SetActiveSidebar(DOWNLOADS_ID);
+                                    RecordNavigation();
+                                    SetWindowTextW(g_pathEdit, g_path);
+                                    PopulateList();
+                                }
                             }
                             return 0;
                         }
