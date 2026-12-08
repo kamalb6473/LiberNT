@@ -32,6 +32,10 @@ namespace
     HWND g_upButton;
     HWND g_refreshButton;
     wchar_t g_path[32768];
+    wchar_t g_history[64][32768];
+    int g_historyCount = 0;
+    int g_historyIndex = -1;
+
 
     void SetCurrentPath(const wchar_t* path)
     {
@@ -117,6 +121,29 @@ namespace
         FindClose(search);
     }
 
+    void RecordNavigation()
+    {
+        if (g_historyIndex + 1 < g_historyCount)
+            g_historyCount = g_historyIndex + 1;
+        if (g_historyCount == 64) {
+            for (int i = 1; i < 64; ++i)
+                StringCchCopyW(g_history[i - 1], ARRAYSIZE(g_history[i - 1]), g_history[i]);
+            --g_historyCount;
+        }
+        StringCchCopyW(g_history[g_historyCount], ARRAYSIZE(g_history[0]), g_path);
+        g_historyIndex = g_historyCount++;
+    }
+
+    void NavigateHistory(int direction)
+    {
+        int next = g_historyIndex + direction;
+        if (next < 0 || next >= g_historyCount) return;
+        g_historyIndex = next;
+        SetCurrentPath(g_history[g_historyIndex]);
+        SetWindowTextW(g_pathEdit, g_path);
+        PopulateList();
+    }
+
     void NavigateUp()
     {
         if (!g_path[0])
@@ -137,6 +164,7 @@ namespace
         else
             *slash = L'\0';
 
+        RecordNavigation();
         SetWindowTextW(g_pathEdit, g_path);
         PopulateList();
     }
@@ -172,7 +200,7 @@ namespace
         }
 
         wchar_t target[32768];
-        if (FAILED(StringCchPrintfW(target, ARRAYSIZE(target), L"%s\\\\%s",
+        if (FAILED(StringCchPrintfW(target, ARRAYSIZE(target), L"%s\\%s",
                                      g_path, name)))
             return;
 
@@ -293,6 +321,7 @@ namespace
                 if (g_systemImages)
                     ListView_SetImageList(g_fileList, g_systemImages, LVSIL_SMALL);
                 SetCurrentPath(L".");
+                if (g_path[0]) RecordNavigation();
                 LayoutControls(hwnd);
                 PopulateList();
                 return 0;
