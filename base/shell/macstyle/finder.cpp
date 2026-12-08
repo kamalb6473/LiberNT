@@ -19,6 +19,7 @@ namespace
     const int PATH_ID = 1001;
     const int GO_ID = 1002;
     const int LIST_ID = 1003;
+    const int STATUS_ID = 1004;
     const int HOME_ID = 1010;
     const int DESKTOP_ID = 1011;
     const int DOCUMENTS_ID = 1012;
@@ -51,6 +52,7 @@ namespace
     HWND g_window;
     HWND g_pathEdit;
     HWND g_fileList;
+    HWND g_statusText;
     HIMAGELIST g_systemImages;
     HWND g_sidebar[4];
     HWND g_upButton;
@@ -81,6 +83,28 @@ namespace
         StringCchCopyW(g_path, ARRAYSIZE(g_path), fullPath);
         g_activeSidebar = -1;
         SetWindowTextW(g_pathEdit, g_path);
+    }
+
+    void UpdateStatusText()
+    {
+        if (!g_statusText || !g_fileList) return;
+        int itemCount = ListView_GetItemCount(g_fileList);
+        if (g_path[0] && itemCount > 0)
+        {
+            wchar_t firstName[8] = {};
+            ListView_GetItemText(g_fileList, 0, 0, firstName, ARRAYSIZE(firstName));
+            if (!lstrcmpW(firstName, L"..")) --itemCount;
+        }
+        int selectedCount = 0;
+        for (int row = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
+             row >= 0; row = ListView_GetNextItem(g_fileList, row, LVNI_SELECTED))
+            ++selectedCount;
+        wchar_t status[128] = {};
+        if (selectedCount)
+            StringCchPrintfW(status, ARRAYSIZE(status), L"%d items     %d selected", itemCount, selectedCount);
+        else
+            StringCchPrintfW(status, ARRAYSIZE(status), L"%d items", itemCount);
+        SetWindowTextW(g_statusText, status);
     }
 
     void ClearListItems()
@@ -184,6 +208,7 @@ namespace
                 drive[0] = letter;
                 { FILETIME empty = {}; AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY, drive, 0, empty); }
             }
+            UpdateStatusText();
             return;
         }
 
@@ -191,12 +216,18 @@ namespace
         wchar_t pattern[32768];
         if (FAILED(StringCchPrintfW(pattern, ARRAYSIZE(pattern), L"%s\\*",
                                      g_path)))
+        {
+            UpdateStatusText();
             return;
+        }
 
         WIN32_FIND_DATAW data = {};
         HANDLE search = FindFirstFileW(pattern, &data);
         if (search == INVALID_HANDLE_VALUE)
+        {
+            UpdateStatusText();
             return;
+        }
 
         do
         {
@@ -211,6 +242,7 @@ namespace
             AddListItem(data.cFileName, data.dwFileAttributes, fullPath, size, data.ftLastWriteTime);
         } while (FindNextFileW(search, &data));
         FindClose(search);
+        UpdateStatusText();
     }
 
     void RecordNavigation()
@@ -455,7 +487,10 @@ namespace
         MoveWindow(g_fileList, margin * 2 + sidebarWidth,
                    toolbarTop + pathHeight + 12,
                    client.right - sidebarWidth - margin * 3,
-                   client.bottom - toolbarTop - margin * 3 - pathHeight, TRUE);
+                   client.bottom - toolbarTop - margin * 4 - pathHeight - 24, TRUE);
+        MoveWindow(g_statusText, margin * 2 + sidebarWidth,
+                   client.bottom - margin - 20,
+                   client.right - sidebarWidth - margin * 3, 20, TRUE);
     }
 
     LRESULT CALLBACK FinderProc(HWND hwnd, UINT message,
@@ -563,7 +598,10 @@ namespace
                     LVS_REPORT | LVS_EDITLABELS | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_ID),
                     instance, nullptr);
-                if (!g_pathEdit || !g_fileList || !GetDlgItem(hwnd, GO_ID) ||
+                g_statusText = CreateWindowExW(0, L"STATIC", L"0 items",
+                    WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
+                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(STATUS_ID), instance, nullptr);
+                if (!g_pathEdit || !g_fileList || !g_statusText || !GetDlgItem(hwnd, GO_ID) ||
                     !g_upButton || !g_refreshButton || !g_backButton || !g_forwardButton || !g_sidebar[0] ||
                     !g_sidebar[1] || !g_sidebar[2] || !g_sidebar[3])
                     return -1;
@@ -595,6 +633,7 @@ namespace
                 for (int controlIndex = 0; controlIndex < 4; ++controlIndex)
                     SendMessageW(g_sidebar[controlIndex], WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_pathEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_statusText, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(GetDlgItem(hwnd, GO_ID), WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_upButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_refreshButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
@@ -620,6 +659,13 @@ namespace
                 SetBkColor(dc, active ? RGB(220, 231, 249) : RGB(242, 243, 247));
                 SetTextColor(dc, active ? RGB(28, 65, 116) : RGB(45, 48, 58));
                 return reinterpret_cast<LRESULT>(active ? g_sidebarActiveBrush : g_sidebarBrush);
+            }
+            case WM_CTLCOLORSTATIC:
+            {
+                HDC dc = reinterpret_cast<HDC>(wParam);
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, RGB(105, 109, 120));
+                return reinterpret_cast<LRESULT>(g_listBrush);
             }
             case WM_CTLCOLOREDIT:
             {
@@ -726,6 +772,12 @@ namespace
                     }
                 }
                 if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
+                    reinterpret_cast<LPNMHDR>(lParam)->code == LVN_ITEMCHANGED)
+                {
+                    UpdateStatusText();
+                    break;
+                }
+                if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
                     reinterpret_cast<LPNMHDR>(lParam)->code == LVN_COLUMNCLICK)
                 {
                     NMLISTVIEW* click = reinterpret_cast<NMLISTVIEW*>(lParam);
@@ -773,6 +825,7 @@ namespace
                 g_window = nullptr;
                 g_pathEdit = nullptr;
                 g_fileList = nullptr;
+                g_statusText = nullptr;
                 g_upButton = nullptr;
                 g_refreshButton = nullptr;
                 g_backButton = nullptr;
