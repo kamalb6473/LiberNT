@@ -41,6 +41,7 @@ namespace
         DWORD attributes;
         ULONGLONG size;
         FILETIME modified;
+        wchar_t typeName[80];
         wchar_t name[1];
     };
     int g_sortColumn = 0;
@@ -110,11 +111,14 @@ namespace
     {
         if (!g_statusText || !g_fileList) return;
         int itemCount = ListView_GetItemCount(g_fileList);
-        if (g_path[0] && itemCount > 0)
+        if (g_path[0])
         {
-            wchar_t firstName[8] = {};
-            ListView_GetItemText(g_fileList, 0, 0, firstName, ARRAYSIZE(firstName));
-            if (!lstrcmpW(firstName, L"..")) --itemCount;
+            for (int row = 0; row < ListView_GetItemCount(g_fileList); ++row)
+            {
+                wchar_t name[8] = {};
+                ListView_GetItemText(g_fileList, row, 0, name, ARRAYSIZE(name));
+                if (!lstrcmpW(name, L"..")) { --itemCount; break; }
+            }
         }
         int selectedCount = 0;
         for (int row = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
@@ -149,14 +153,20 @@ namespace
         int result = 0;
         const bool leftDirectory = (left->attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         const bool rightDirectory = (right->attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        // Keep folders ahead of files in both sort directions, as Finder does.
+        // Keep the synthetic parent entry first, then folders before files,
+        // independently of the selected sort direction.
+        const bool leftParent = lstrcmpW(left->name, L"..") == 0;
+        const bool rightParent = lstrcmpW(right->name, L"..") == 0;
+        if (leftParent != rightParent)
+            return leftParent ? -1 : 1;
         if (leftDirectory != rightDirectory)
             return leftDirectory ? -1 : 1;
 
         if (g_sortColumn == 0)
             result = lstrcmpiW(left->name, right->name);
         else if (g_sortColumn == 1)
-            result = 0; // The displayed type is identical within each group.
+            result = CompareStringOrdinal(left->typeName, -1,
+                                          right->typeName, -1, TRUE) - CSTR_EQUAL;
         else if (g_sortColumn == 2)
             result = left->size < right->size ? -1 : left->size > right->size ? 1 : 0;
         else
@@ -176,7 +186,8 @@ namespace
         SHFILEINFOW info = {};
         UINT flags = SHGFI_SYSICONINDEX | SHGFI_SMALLICON;
         int imageIndex = 0;
-        if (SHGetFileInfoW(fullPath, attributes, &info, sizeof(info), flags))
+        if (SHGetFileInfoW(fullPath, attributes, &info, sizeof(info),
+                           flags | SHGFI_TYPENAME))
             imageIndex = info.iIcon;
 
         const size_t nameBytes = (lstrlenW(name) + 1) * sizeof(wchar_t);
@@ -186,6 +197,9 @@ namespace
         data->attributes = attributes;
         data->size = size;
         data->modified = modified;
+        StringCchCopyW(data->typeName, ARRAYSIZE(data->typeName),
+                       info.szTypeName[0] ? info.szTypeName :
+                       ((attributes & FILE_ATTRIBUTE_DIRECTORY) ? L"Folder" : L"File"));
         StringCchCopyW(data->name, nameBytes / sizeof(wchar_t), name);
 
         LVITEMW item = {};
@@ -197,9 +211,7 @@ namespace
         int row = ListView_InsertItem(g_fileList, &item);
         if (row >= 0)
         {
-            const wchar_t* type = (attributes & FILE_ATTRIBUTE_DIRECTORY)
-                ? L"Folder" : L"File";
-            ListView_SetItemText(g_fileList, row, 1, const_cast<LPWSTR>(type));
+            ListView_SetItemText(g_fileList, row, 1, data->typeName);
             wchar_t sizeText[48] = L"";
             if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
                 StringCchPrintfW(sizeText, ARRAYSIZE(sizeText), L"%I64u bytes", size);
