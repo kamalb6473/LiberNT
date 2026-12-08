@@ -149,12 +149,14 @@ namespace
         int result = 0;
         const bool leftDirectory = (left->attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         const bool rightDirectory = (right->attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        // Keep folders ahead of files in both sort directions, as Finder does.
         if (leftDirectory != rightDirectory)
-            result = leftDirectory ? -1 : 1;
-        else if (g_sortColumn == 0)
+            return leftDirectory ? -1 : 1;
+
+        if (g_sortColumn == 0)
             result = lstrcmpiW(left->name, right->name);
         else if (g_sortColumn == 1)
-            result = leftDirectory == rightDirectory ? 0 : (leftDirectory ? -1 : 1);
+            result = 0; // The displayed type is identical within each group.
         else if (g_sortColumn == 2)
             result = left->size < right->size ? -1 : left->size > right->size ? 1 : 0;
         else
