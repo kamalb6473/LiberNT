@@ -46,6 +46,7 @@ namespace
     };
     int g_sortColumn = 0;
     bool g_sortAscending = true;
+    bool g_showHiddenFiles = false;
     HFONT g_uiFont;
     HBRUSH g_sidebarBrush;
     HBRUSH g_editBrush;
@@ -348,7 +349,12 @@ namespace
         do
         {
             if (!lstrcmpW(data.cFileName, L".") ||
-                !lstrcmpW(data.cFileName, L"..") ||
+                !lstrcmpW(data.cFileName, L".."))
+                continue;
+
+            const bool hidden = (data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0 ||
+                                data.cFileName[0] == L'.';
+            if ((hidden && !g_showHiddenFiles) ||
                 !MatchesSearch(data.cFileName))
                 continue;
             wchar_t fullPath[32768];
@@ -966,6 +972,14 @@ namespace
                     reinterpret_cast<LPNMHDR>(lParam)->code == LVN_KEYDOWN)
                 {
                     NMLVKEYDOWN* key = reinterpret_cast<NMLVKEYDOWN*>(lParam);
+                    if ((key->wVKey == VK_OEM_PERIOD || key->wVKey == VK_DECIMAL) &&
+                        (GetKeyState(VK_CONTROL) & 0x8000) &&
+                        (GetKeyState(VK_SHIFT) & 0x8000))
+                    {
+                        g_showHiddenFiles = !g_showHiddenFiles;
+                        PopulateList();
+                        return 0;
+                    }
                     if (key->wVKey == VK_F2)
                     {
                         int row = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
