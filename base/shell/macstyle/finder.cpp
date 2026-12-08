@@ -25,6 +25,9 @@ namespace
     const int REFRESH_ID = 1015;
     const int BACK_ID = 1016;
     const int FORWARD_ID = 1017;
+    const UINT IDM_OPEN = 2001;
+    const UINT IDM_COPY_PATH = 2002;
+    const UINT IDM_DELETE = 2003;
 
     HWND g_window;
     HWND g_pathEdit;
@@ -251,6 +254,99 @@ namespace
         }
     }
 
+    bool GetSelectedPath(wchar_t* target, size_t targetCount)
+    {
+        int selected = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
+        if (selected < 0 || !g_path[0]) return false;
+        wchar_t name[32768] = {};
+        LVITEMW item = {};
+        item.iItem = selected;
+        item.mask = LVIF_TEXT;
+        item.pszText = name;
+        item.cchTextMax = ARRAYSIZE(name);
+        if (!ListView_GetItem(g_fileList, &item) || !name[0] ||
+            !lstrcmpW(name, L"..")) return false;
+        return SUCCEEDED(StringCchPrintfW(target, targetCount, L"%s\\\\%s", g_path, name));
+    }
+
+    void CopySelectedPath()
+    {
+        wchar_t path[32768] = {};
+        if (!GetSelectedPath(path, ARRAYSIZE(path))) return;
+        if (!OpenClipboard(g_window)) return;
+        EmptyClipboard();
+        const size_t bytes = (lstrlenW(path) + 1) * sizeof(wchar_t);
+        HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (memory)
+        {
+            void* data = GlobalLock(memory);
+            if (data)
+            {
+                CopyMemory(data, path, bytes);
+                GlobalUnlock(memory);
+                if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+            }
+            else GlobalFree(memory);
+        }
+        CloseClipboard();
+    }
+
+    void DeleteSelectedItem()
+    {
+        wchar_t path[32768] = {};
+        if (!GetSelectedPath(path, ARRAYSIZE(path))) return;
+        wchar_t operationPath[32770] = {};
+        if (FAILED(StringCchCopyW(operationPath, ARRAYSIZE(operationPath), path))) return;
+        SHFILEOPSTRUCTW operation = {};
+        operation.hwnd = g_window;
+        operation.wFunc = FO_DELETE;
+        operation.pFrom = operationPath;
+        operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        if (SHFileOperationW(&operation) == 0 && !operation.fAnyOperationsAborted)
+            PopulateList();
+    }
+
+    void ShowListContextMenu(POINT point)
+    {
+        if (point.x == -1 && point.y == -1)
+        {
+            RECT bounds = {};
+            GetClientRect(g_fileList, &bounds);
+            point.x = bounds.left + 24;
+            point.y = bounds.top + 24;
+            ClientToScreen(g_fileList, &point);
+        }
+        else
+        {
+            POINT clientPoint = point;
+            ScreenToClient(g_fileList, &clientPoint);
+            LVHITTESTINFO hit = {};
+            hit.pt = clientPoint;
+            int row = ListView_HitTest(g_fileList, &hit);
+            if (row >= 0)
+            {
+                ListView_SetItemState(g_fileList, -1, 0, LVIS_SELECTED);
+                ListView_SetItemState(g_fileList, row, LVIS_SELECTED | LVIS_FOCUSED,
+                                      LVIS_SELECTED | LVIS_FOCUSED);
+            }
+        }
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        AppendMenuW(menu, MF_STRING, IDM_OPEN, L"Open");
+        AppendMenuW(menu, MF_STRING, IDM_COPY_PATH, L"Copy Path");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, IDM_DELETE, L"Move to Recycle Bin");
+        UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                      point.x, point.y, 0, g_window, nullptr);
+        DestroyMenu(menu);
+        switch (command)
+        {
+            case IDM_OPEN: NavigateToSelection(); break;
+            case IDM_COPY_PATH: CopySelectedPath(); break;
+            case IDM_DELETE: DeleteSelectedItem(); break;
+        }
+    }
+
     void LayoutControls(HWND hwnd)
     {
         RECT client;
@@ -406,6 +502,14 @@ namespace
                     }
                     SetWindowTextW(g_pathEdit, g_path);
                     PopulateList();
+                    return 0;
+                }
+                break;
+            case WM_CONTEXTMENU:
+                if (reinterpret_cast<HWND>(wParam) == g_fileList)
+                {
+                    POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                    ShowListContextMenu(point);
                     return 0;
                 }
                 break;
