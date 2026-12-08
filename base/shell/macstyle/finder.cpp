@@ -35,6 +35,9 @@ namespace
     const UINT IDM_COPY_PATH = 2002;
     const UINT IDM_DELETE = 2003;
     const UINT IDM_RENAME = 2004;
+    const UINT IDM_COPY_FILES = 2005;
+    const UINT IDM_CUT_FILES = 2006;
+    const UINT IDM_PASTE_FILES = 2007;
 
     struct FinderItemData
     {
@@ -598,6 +601,181 @@ namespace
         HeapFree(GetProcessHeap(), 0, operationPaths);
     }
 
+    bool TransferSelectedFiles(bool move)
+    {
+        if (!g_path[0]) return false;
+        const int selectedCount = ListView_GetSelectedCount(g_fileList);
+        if (selectedCount <= 0) return false;
+
+        const size_t charsPerPath = ARRAYSIZE(g_path) + 1;
+        if (static_cast<size_t>(selectedCount) >
+            (static_cast<size_t>(-1) / (charsPerPath * sizeof(wchar_t))))
+            return false;
+        const size_t pathBufferBytes =
+            (static_cast<size_t>(selectedCount) * charsPerPath + 1) * sizeof(wchar_t);
+        wchar_t* paths = static_cast<wchar_t*>(HeapAlloc(
+            GetProcessHeap(), HEAP_ZERO_MEMORY, pathBufferBytes));
+        if (!paths) return false;
+
+        size_t used = 0;
+        bool valid = true;
+        for (int row = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
+             row >= 0; row = ListView_GetNextItem(g_fileList, row, LVNI_SELECTED))
+        {
+            wchar_t name[32768] = {};
+            ListView_GetItemText(g_fileList, row, 0, name, ARRAYSIZE(name));
+            if (!name[0] || !lstrcmpW(name, L".."))
+            {
+                valid = false;
+                break;
+            }
+            wchar_t path[32768] = {};
+            if (FAILED(StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\%s",
+                                         g_path, name)))
+            {
+                valid = false;
+                break;
+            }
+            const size_t length = lstrlenW(path) + 1;
+            if (used + length + 1 > pathBufferBytes / sizeof(wchar_t))
+            {
+                valid = false;
+                break;
+            }
+            CopyMemory(paths + used, path, length * sizeof(wchar_t));
+            used += length;
+        }
+        if (!valid || !used)
+        {
+            HeapFree(GetProcessHeap(), 0, paths);
+            return false;
+        }
+
+        const size_t dropBytes = sizeof(DROPFILES) + (used + 1) * sizeof(wchar_t);
+        HGLOBAL dropMemory = GlobalAlloc(GHND, dropBytes);
+        HGLOBAL effectMemory = GlobalAlloc(GHND, sizeof(DWORD));
+        if (!dropMemory || !effectMemory)
+        {
+            if (dropMemory) GlobalFree(dropMemory);
+            if (effectMemory) GlobalFree(effectMemory);
+            HeapFree(GetProcessHeap(), 0, paths);
+            return false;
+        }
+
+        DROPFILES* drop = static_cast<DROPFILES*>(GlobalLock(dropMemory));
+        if (!drop)
+        {
+            GlobalFree(dropMemory);
+            GlobalFree(effectMemory);
+            HeapFree(GetProcessHeap(), 0, paths);
+            return false;
+        }
+        drop->pFiles = sizeof(DROPFILES);
+        drop->fWide = TRUE;
+        CopyMemory(reinterpret_cast<BYTE*>(drop) + sizeof(DROPFILES),
+                   paths, (used + 1) * sizeof(wchar_t));
+        GlobalUnlock(dropMemory);
+        HeapFree(GetProcessHeap(), 0, paths);
+
+        DWORD* effect = static_cast<DWORD*>(GlobalLock(effectMemory));
+        if (!effect)
+        {
+            GlobalFree(dropMemory);
+            GlobalFree(effectMemory);
+            return false;
+        }
+        *effect = move ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+        GlobalUnlock(effectMemory);
+
+        if (!OpenClipboard(g_window))
+        {
+            GlobalFree(dropMemory);
+            GlobalFree(effectMemory);
+            return false;
+        }
+        EmptyClipboard();
+        const UINT preferredEffect = RegisterClipboardFormatW(L"Preferred DropEffect");
+        const bool dropSet = SetClipboardData(CF_HDROP, drop) != nullptr;
+        const bool effectSet = preferredEffect &&
+                               SetClipboardData(preferredEffect, effectMemory) != nullptr;
+        CloseClipboard();
+        if (!dropSet) GlobalFree(dropMemory);
+        if (!effectSet) GlobalFree(effectMemory);
+        return dropSet;
+    }
+
+    void PasteFiles()
+    {
+        if (!g_path[0] || !OpenClipboard(g_window)) return;
+        HDROP drop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
+        if (!drop)
+        {
+            CloseClipboard();
+            return;
+        }
+
+        bool move = false;
+        const UINT preferredEffect = RegisterClipboardFormatW(L"Preferred DropEffect");
+        if (preferredEffect)
+        {
+            HGLOBAL effectMemory = static_cast<HGLOBAL>(GetClipboardData(preferredEffect));
+            if (effectMemory)
+            {
+                const DWORD* effect = static_cast<const DWORD*>(GlobalLock(effectMemory));
+                if (effect)
+                {
+                    move = (*effect & DROPEFFECT_MOVE) != 0;
+                    GlobalUnlock(effectMemory);
+                }
+            }
+        }
+
+        const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        size_t requiredChars = 1;
+        for (UINT index = 0; index < count; ++index)
+            requiredChars += DragQueryFileW(drop, index, nullptr, 0) + 1;
+        if (!count || requiredChars > static_cast<size_t>(-1) / sizeof(wchar_t))
+        {
+            CloseClipboard();
+            return;
+        }
+        wchar_t* paths = static_cast<wchar_t*>(HeapAlloc(
+            GetProcessHeap(), HEAP_ZERO_MEMORY, requiredChars * sizeof(wchar_t)));
+        if (!paths)
+        {
+            CloseClipboard();
+            return;
+        }
+        size_t used = 0;
+        bool valid = true;
+        for (UINT index = 0; index < count; ++index)
+        {
+            const UINT length = DragQueryFileW(drop, index, paths + used,
+                                                static_cast<UINT>(requiredChars - used));
+            if (!length)
+            {
+                valid = false;
+                break;
+            }
+            used += length + 1;
+        }
+        CloseClipboard();
+
+        if (valid && used)
+        {
+            SHFILEOPSTRUCTW operation = {};
+            operation.hwnd = g_window;
+            operation.wFunc = move ? FO_MOVE : FO_COPY;
+            operation.pFrom = paths;
+            operation.pTo = g_path;
+            operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
+            if (SHFileOperationW(&operation) == 0 &&
+                !operation.fAnyOperationsAborted)
+                PopulateList();
+        }
+        HeapFree(GetProcessHeap(), 0, paths);
+    }
+
     void ShowListContextMenu(POINT point)
     {
         if (point.x == -1 && point.y == -1)
@@ -627,6 +805,9 @@ namespace
         AppendMenuW(menu, MF_STRING, IDM_OPEN, L"Open");
         AppendMenuW(menu, MF_STRING, IDM_RENAME, L"Rename");
         AppendMenuW(menu, MF_STRING, IDM_COPY_PATH, L"Copy Path");
+        AppendMenuW(menu, MF_STRING, IDM_COPY_FILES, L"Copy");
+        AppendMenuW(menu, MF_STRING, IDM_CUT_FILES, L"Cut");
+        AppendMenuW(menu, MF_STRING, IDM_PASTE_FILES, L"Paste");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_DELETE, L"Move to Recycle Bin");
         UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -637,6 +818,9 @@ namespace
             case IDM_OPEN: NavigateToSelection(); break;
             case IDM_RENAME: ListView_EditLabel(g_fileList, ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED)); break;
             case IDM_COPY_PATH: CopySelectedPath(); break;
+            case IDM_COPY_FILES: TransferSelectedFiles(false); break;
+            case IDM_CUT_FILES: TransferSelectedFiles(true); break;
+            case IDM_PASTE_FILES: PasteFiles(); break;
             case IDM_DELETE: DeleteSelectedItem(); break;
         }
     }
@@ -997,6 +1181,21 @@ namespace
                     if (key->wVKey == VK_RETURN) { NavigateToSelection(); return 0; }
                     if (key->wVKey == VK_BACK) { NavigateUp(); return 0; }
                     if (key->wVKey == VK_DELETE) { DeleteSelectedItem(); return 0; }
+                    if ((GetKeyState(VK_CONTROL) & 0x8000) && key->wVKey == 'C')
+                    {
+                        TransferSelectedFiles(false);
+                        return 0;
+                    }
+                    if ((GetKeyState(VK_CONTROL) & 0x8000) && key->wVKey == 'X')
+                    {
+                        TransferSelectedFiles(true);
+                        return 0;
+                    }
+                    if ((GetKeyState(VK_CONTROL) & 0x8000) && key->wVKey == 'V')
+                    {
+                        PasteFiles();
+                        return 0;
+                    }
                     if (key->wVKey == 'A' && (GetKeyState(VK_CONTROL) & 0x8000))
                     {
                         ListView_SetItemState(g_fileList, -1, LVIS_SELECTED,
