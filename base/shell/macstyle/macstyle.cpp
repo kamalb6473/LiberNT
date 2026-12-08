@@ -47,6 +47,13 @@ namespace
         ShellExecuteW(g_window, L"open", target, nullptr, nullptr, SW_SHOWNORMAL);
     }
 
+    void LaunchFileManager()
+    {
+        /* Open a file-browser window without starting another desktop shell. */
+        ShellExecuteW(g_window, L"open", L"explorer.exe",
+                      L"shell:MyComputerFolder", nullptr, SW_SHOWNORMAL);
+    }
+
     void SwitchToExplorer()
     {
         HKEY key = nullptr;
@@ -253,7 +260,7 @@ namespace
             const int slot = (point.x - dock.left) / ((dock.right - dock.left) / 5);
             switch (slot)
             {
-                case 0: Launch(L"explorer.exe"); break;
+                case 0: LaunchFileManager(); break;
                 case 1: Launch(L"cmd.exe"); break;
                 case 2: Launch(L"control.exe"); break;
                 case 3: g_panel = PanelCalendar; break;
@@ -266,7 +273,15 @@ namespace
                            GetSystemMetrics(SM_CXSCREEN) - 12, MENU_HEIGHT + 330 };
             if (PtInRect(&panel, point))
             {
-                int item = (point.y - panel.top - 54) / 38;
+                const int firstItemTop = panel.top + 54;
+                const int itemCount = 6;
+                if (point.y < firstItemTop || point.y >= firstItemTop + itemCount * 38)
+                {
+                    g_panel = PanelNone;
+                    InvalidateRect(g_window, nullptr, FALSE);
+                    return;
+                }
+                int item = (point.y - firstItemTop) / 38;
                 switch (item)
                 {
                     case 0: Launch(L"explorer.exe"); break;
@@ -286,7 +301,14 @@ namespace
                            GetSystemMetrics(SM_CXSCREEN) - 12, MENU_HEIGHT + 270 };
             if (PtInRect(&panel, point))
             {
-                const int row = (point.y - panel.top - 64) / 48;
+                const int firstRowTop = panel.top + 64;
+                if (point.y < firstRowTop || point.y >= firstRowTop + 3 * 48)
+                {
+                    g_panel = PanelNone;
+                    InvalidateRect(g_window, nullptr, FALSE);
+                    return;
+                }
+                const int row = (point.y - firstRowTop) / 48;
                 if (row == 0)
                     Launch(L"ncpa.cpl");
                 else if (row == 1)
