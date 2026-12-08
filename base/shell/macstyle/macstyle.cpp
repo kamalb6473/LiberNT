@@ -108,7 +108,48 @@ namespace
             r.top += 48; r.bottom += 48;
             Text(dc, L"Calendar", r, RGB(35, 35, 42), 16);
             r.top += 36; r.bottom += 36;
-            Text(dc, L"Your calendar events will appear here.", r, RGB(105, 105, 115), 12);
+            wchar_t month[80];
+            GetDateFormatW(LOCALE_USER_DEFAULT, 0, &g_time, L"MMMM yyyy", month, ARRAYSIZE(month));
+            Text(dc, month, r, RGB(55, 55, 65), 13);
+            SYSTEMTIME firstDay = g_time;
+            firstDay.wDay = 1;
+            FILETIME firstFileTime;
+            if (SystemTimeToFileTime(&firstDay, &firstFileTime))
+                FileTimeToSystemTime(&firstFileTime, &firstDay);
+            const bool leapYear = ((g_time.wYear % 4) == 0 && (g_time.wYear % 100) != 0) ||
+                                  ((g_time.wYear % 400) == 0);
+            const int monthDays[] = { 31, leapYear ? 29 : 28, 31, 30, 31, 30,
+                                      31, 31, 30, 31, 30, 31 };
+            const int days = monthDays[g_time.wMonth - 1];
+            const wchar_t* weekdays[] = { L"Su", L"Mo", L"Tu", L"We", L"Th", L"Fr", L"Sa" };
+            RECT grid = { panel.left + 18, panel.top + 168, panel.right - 18, panel.top + 316 };
+            const int cellWidth = (grid.right - grid.left) / 7;
+            RECT cell = {};
+            for (int column = 0; column < 7; ++column)
+            {
+                cell.left = grid.left + column * cellWidth;
+                cell.right = cell.left + cellWidth;
+                cell.top = grid.top;
+                cell.bottom = grid.top + 22;
+                Text(dc, weekdays[column], cell, RGB(115, 115, 125), 11,
+                     DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            for (int day = 1; day <= days; ++day)
+            {
+                const int index = firstDay.wDayOfWeek + day - 1;
+                const int column = index % 7;
+                const int row = index / 7;
+                cell.left = grid.left + column * cellWidth;
+                cell.right = cell.left + cellWidth;
+                cell.top = grid.top + 24 + row * 21;
+                cell.bottom = cell.top + 20;
+                if (day == g_time.wDay)
+                    Fill(dc, cell, RGB(45, 115, 210), 8);
+                wchar_t dayText[4];
+                StringCchPrintfW(dayText, ARRAYSIZE(dayText), L"%d", day);
+                Text(dc, dayText, cell, day == g_time.wDay ? RGB(255, 255, 255) : RGB(45, 45, 55),
+                     11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
         }
         else if (g_panel == PanelControlCenter)
         {
