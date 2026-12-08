@@ -52,12 +52,9 @@ namespace
     HBRUSH g_listBrush;
     HBRUSH g_sidebarActiveBrush;
     int g_activeSidebar = -1;
-    int g_finderView = LV_VIEW_DETAILS;
-
     void SetFinderView(int view)
     {
         if (!g_fileList) return;
-        g_finderView = view;
         ListView_SetView(g_fileList, view);
         SendMessageW(g_iconViewButton, BM_SETCHECK,
                      view == LV_VIEW_ICON ? BST_CHECKED : BST_UNCHECKED, 0);
