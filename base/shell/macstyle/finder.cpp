@@ -60,7 +60,7 @@ namespace
         SetWindowTextW(g_pathEdit, g_path);
     }
 
-    void AddListItem(const wchar_t* name, DWORD attributes, const wchar_t* fullPath)
+    void AddListItem(const wchar_t* name, DWORD attributes, const wchar_t* fullPath, ULONGLONG size, const FILETIME& modified)
     {
         SHFILEINFOW info = {};
         UINT flags = SHGFI_SYSICONINDEX | SHGFI_SMALLICON;
@@ -80,6 +80,18 @@ namespace
             const wchar_t* type = (attributes & FILE_ATTRIBUTE_DIRECTORY)
                 ? L"Folder" : L"File";
             ListView_SetItemText(g_fileList, row, 1, const_cast<LPWSTR>(type));
+            wchar_t sizeText[48] = L"";
+            if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
+                StringCchPrintfW(sizeText, ARRAYSIZE(sizeText), L"%I64u bytes", size);
+            ListView_SetItemText(g_fileList, row, 2, sizeText);
+            SYSTEMTIME utc = {}, local = {};
+            wchar_t dateText[64] = L"";
+            if ((modified.dwLowDateTime || modified.dwHighDateTime) &&
+                FileTimeToSystemTime(&modified, &utc) &&
+                SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local))
+                GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &local,
+                               nullptr, dateText, ARRAYSIZE(dateText));
+            ListView_SetItemText(g_fileList, row, 3, dateText);
         }
     }
 
@@ -95,12 +107,12 @@ namespace
                     continue;
                 wchar_t drive[] = L"X:\\";
                 drive[0] = letter;
-                AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY, drive);
+                { FILETIME empty = {}; AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY, drive, 0, empty); }
             }
             return;
         }
 
-        AddListItem(L"..", FILE_ATTRIBUTE_DIRECTORY, g_path);
+        { FILETIME empty = {}; AddListItem(L"..", FILE_ATTRIBUTE_DIRECTORY, g_path, 0, empty); }
         wchar_t pattern[32768];
         if (FAILED(StringCchPrintfW(pattern, ARRAYSIZE(pattern), L"%s\\*",
                                      g_path)))
@@ -120,7 +132,8 @@ namespace
             if (FAILED(StringCchPrintfW(fullPath, ARRAYSIZE(fullPath),
                                          L"%s\\%s", g_path, data.cFileName)))
                 continue;
-            AddListItem(data.cFileName, data.dwFileAttributes, fullPath);
+            ULONGLONG size = (static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+            AddListItem(data.cFileName, data.dwFileAttributes, fullPath, size, data.ftLastWriteTime);
         } while (FindNextFileW(search, &data));
         FindClose(search);
     }
@@ -326,8 +339,14 @@ namespace
                 column.cx = 390;
                 ListView_InsertColumn(g_fileList, 0, &column);
                 column.pszText = const_cast<LPWSTR>(L"Type");
-                column.cx = 120;
+                column.cx = 110;
                 ListView_InsertColumn(g_fileList, 1, &column);
+                column.pszText = const_cast<LPWSTR>(L"Size");
+                column.cx = 120;
+                ListView_InsertColumn(g_fileList, 2, &column);
+                column.pszText = const_cast<LPWSTR>(L"Date Modified");
+                column.cx = 140;
+                ListView_InsertColumn(g_fileList, 3, &column);
                 SHFILEINFOW imageInfo = {};
                 g_systemImages = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(
                     L"C:\\", 0, &imageInfo, sizeof(imageInfo),
