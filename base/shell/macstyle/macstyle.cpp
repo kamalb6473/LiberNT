@@ -11,6 +11,8 @@
 #include <shellapi.h>
 #include <windowsx.h>
 #include <strsafe.h>
+#include <math.h>
+#include <stdlib.h>
 
 namespace
 {
