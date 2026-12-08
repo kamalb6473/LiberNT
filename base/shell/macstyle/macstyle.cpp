@@ -20,7 +20,9 @@ namespace
     const int MENU_HEIGHT = 32;
     const int DOCK_HEIGHT = 104;
     const int DOCK_ITEMS = 5;
+    const int DOCK_HIDDEN_OFFSET = DOCK_HEIGHT + 8;
     const UINT_PTR CLOCK_TIMER = 1;
+    const UINT_PTR DOCK_TIMER = 2;
 
     enum Panel
     {
@@ -35,6 +37,9 @@ namespace
     SYSTEMTIME g_time = {};
     int g_hoverDockItem = -1;
     int g_dockPointerX = -1;
+    int g_dockOffset = DOCK_HIDDEN_OFFSET;
+    POINT g_cursorPoint = { -1, -1 };
+    HICON g_dockIcons[DOCK_ITEMS] = {};
 
     RECT MenuRect() { RECT r = {}; r.right = GetSystemMetrics(SM_CXSCREEN); r.bottom = MENU_HEIGHT; return r; }
     RECT DockRect()
@@ -47,13 +52,77 @@ namespace
         return r;
     }
 
+    RECT DockDisplayRect()
+    {
+        RECT r = DockRect();
+        OffsetRect(&r, 0, g_dockOffset);
+        return r;
+    }
+
     int DockItemAt(POINT point)
     {
-        RECT dock = DockRect();
+        RECT dock = DockDisplayRect();
         if (!PtInRect(&dock, point)) return -1;
         const int slotWidth = (dock.right - dock.left) / DOCK_ITEMS;
         const int slot = (point.x - dock.left) / slotWidth;
         return min(slot, DOCK_ITEMS - 1);
+    }
+
+    HICON LoadDockIcon(const wchar_t* executable)
+    {
+        wchar_t path[MAX_PATH] = {};
+        DWORD length = SearchPathW(nullptr, executable, nullptr,
+                                   ARRAYSIZE(path), path, nullptr);
+
+        if (length == 0 || length >= ARRAYSIZE(path))
+        {
+            wchar_t modulePath[MAX_PATH] = {};
+            if (GetModuleFileNameW(nullptr, modulePath, ARRAYSIZE(modulePath)))
+            {
+                wchar_t* separator = wcsrchr(modulePath, L'\\');
+                if (separator)
+                {
+                    *(separator + 1) = L'\\0';
+                    if (SUCCEEDED(StringCchCatW(modulePath, ARRAYSIZE(modulePath), executable)))
+                        StringCchCopyW(path, ARRAYSIZE(path), modulePath);
+                }
+            }
+        }
+
+        if (!path[0])
+        {
+            wchar_t systemDirectory[MAX_PATH] = {};
+            const UINT systemLength = GetSystemDirectoryW(systemDirectory, ARRAYSIZE(systemDirectory));
+            if (systemLength && systemLength < ARRAYSIZE(systemDirectory))
+                StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\%s", systemDirectory, executable);
+        }
+
+        SHFILEINFOW fileInfo = {};
+        if (path[0] && SHGetFileInfoW(path, 0, &fileInfo, sizeof(fileInfo),
+                                     SHGFI_ICON | SHGFI_LARGEICON) && fileInfo.hIcon)
+            return fileInfo.hIcon;
+        return nullptr;
+    }
+
+    void LoadDockIcons()
+    {
+        const wchar_t* executables[DOCK_ITEMS] = {
+            L"finder.exe", L"cmd.exe", L"control.exe", L"timedate.cpl", L"explorer.exe"
+        };
+        for (int i = 0; i < DOCK_ITEMS; ++i)
+            g_dockIcons[i] = LoadDockIcon(executables[i]);
+    }
+
+    void DestroyDockIcons()
+    {
+        for (int i = 0; i < DOCK_ITEMS; ++i)
+        {
+            if (g_dockIcons[i])
+            {
+                DestroyIcon(g_dockIcons[i]);
+                g_dockIcons[i] = nullptr;
+            }
+        }
     }
 
     void Launch(const wchar_t* target)
@@ -209,7 +278,7 @@ namespace
         }
     }
 
-    void DrawDockIcon(HDC dc, int centerX, int top, int size, int app)
+    void DrawFallbackDockIcon(HDC dc, int centerX, int top, int size, int app)
     {
         RECT icon = { centerX - size / 2, top, centerX + size / 2, top + size };
         const COLORREF fills[DOCK_ITEMS] = {
@@ -270,9 +339,18 @@ namespace
         DeleteObject(pen);
     }
 
+    void DrawDockIcon(HDC dc, int centerX, int top, int size, int app)
+    {
+        if (g_dockIcons[app])
+            DrawIconEx(dc, centerX - size / 2, top, g_dockIcons[app],
+                       size, size, 0, nullptr, DI_NORMAL);
+        else
+            DrawFallbackDockIcon(dc, centerX, top, size, app);
+    }
+
     void DrawDock(HDC dc)
     {
-        RECT dock = DockRect();
+        RECT dock = DockDisplayRect();
         Fill(dc, dock, RGB(236, 238, 244), 22);
         const wchar_t* apps[DOCK_ITEMS] = { L"Finder", L"Terminal", L"Settings", L"Calendar", L"Desktop" };
         const int slotWidth = (dock.right - dock.left) / DOCK_ITEMS;
@@ -346,7 +424,7 @@ namespace
             else
                 g_panel = g_panel == PanelApplications ? PanelNone : PanelApplications;
         }
-        else if (PtInRect(&dock, point))
+        else if (PtInRect(&DockDisplayRect(), point))
         {
             const int slot = DockItemAt(point);
             switch (slot)
@@ -422,35 +500,77 @@ namespace
         {
             case WM_CREATE:
                 SetTimer(hwnd, CLOCK_TIMER, 1000, nullptr);
+                SetTimer(hwnd, DOCK_TIMER, 16, nullptr);
                 GetLocalTime(&g_time);
+                GetCursorPos(&g_cursorPoint);
+                LoadDockIcons();
                 return 0;
             case WM_TIMER:
-                GetLocalTime(&g_time);
-                InvalidateRect(hwnd, nullptr, FALSE);
+                if (wParam == CLOCK_TIMER)
+                {
+                    GetLocalTime(&g_time);
+                    RECT menu = MenuRect();
+                    InvalidateRect(hwnd, &menu, FALSE);
+                    return 0;
+                }
+                if (wParam == DOCK_TIMER)
+                {
+                    RECT oldDock = DockDisplayRect();
+                    RECT revealArea = oldDock;
+                    InflateRect(&revealArea, 12, 24);
+                    const int screenHeight = GetSystemMetrics(SM_CYSCREEN);
+                    const bool shouldShow = g_panel != PanelNone ||
+                        g_cursorPoint.y >= screenHeight - 4 ||
+                        PtInRect(&revealArea, g_cursorPoint);
+                    const int targetOffset = shouldShow ? 0 : DOCK_HIDDEN_OFFSET;
+                    const int oldOffset = g_dockOffset;
+                    if (g_dockOffset < targetOffset)
+                        g_dockOffset = min(targetOffset, g_dockOffset + 8);
+                    else if (g_dockOffset > targetOffset)
+                        g_dockOffset = max(targetOffset, g_dockOffset - 8);
+
+                    RECT newDock = DockDisplayRect();
+                    const int oldHover = g_hoverDockItem;
+                    const int oldPointerX = g_dockPointerX;
+                    g_hoverDockItem = DockItemAt(g_cursorPoint);
+                    g_dockPointerX = g_hoverDockItem >= 0 ? g_cursorPoint.x : -1;
+
+                    if (oldOffset != g_dockOffset ||
+                        oldHover != g_hoverDockItem || oldPointerX != g_dockPointerX)
+                    {
+                        RECT dirty = {};
+                        UnionRect(&dirty, &oldDock, &newDock);
+                        InvalidateRect(hwnd, &dirty, FALSE);
+                    }
+                    return 0;
+                }
                 return 0;
             case WM_MOUSEMOVE:
             {
                 TRACKMOUSEEVENT tracking = { sizeof(tracking), TME_LEAVE, hwnd, 0 };
                 TrackMouseEvent(&tracking);
                 POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                g_cursorPoint = point;
                 const int item = DockItemAt(point);
-                RECT dockRect = DockRect();
-                const bool pointerInDock = PtInRect(&dockRect, point) != FALSE;
-                const int nextPointerX = pointerInDock ? point.x : -1;
+                const int nextPointerX = item >= 0 ? point.x : -1;
                 if (item != g_hoverDockItem || nextPointerX != g_dockPointerX)
                 {
                     g_hoverDockItem = item;
                     g_dockPointerX = nextPointerX;
+                    RECT dockRect = DockDisplayRect();
+                    InflateRect(&dockRect, 12, 24);
                     InvalidateRect(hwnd, &dockRect, FALSE);
                 }
                 return 0;
             }
             case WM_MOUSELEAVE:
-                if (g_hoverDockItem != -1)
+                g_cursorPoint.x = -1;
+                g_cursorPoint.y = -1;
+                if (g_hoverDockItem != -1 || g_dockPointerX != -1)
                 {
                     g_hoverDockItem = -1;
                     g_dockPointerX = -1;
-                    RECT dockRect = DockRect();
+                    RECT dockRect = DockDisplayRect();
                     InvalidateRect(hwnd, &dockRect, FALSE);
                 }
                 return 0;
@@ -472,6 +592,8 @@ namespace
                 return 0;
             case WM_DESTROY:
                 KillTimer(hwnd, CLOCK_TIMER);
+                KillTimer(hwnd, DOCK_TIMER);
+                DestroyDockIcons();
                 PostQuitMessage(0);
                 return 0;
         }
