@@ -52,6 +52,24 @@ namespace
     HBRUSH g_listBrush;
     HBRUSH g_sidebarActiveBrush;
     int g_activeSidebar = -1;
+    int g_finderView = LV_VIEW_DETAILS;
+
+    void SetFinderView(int view)
+    {
+        if (!g_fileList) return;
+        g_finderView = view;
+        ListView_SetView(g_fileList, view);
+        SendMessageW(g_iconViewButton, BM_SETCHECK,
+                     view == LV_VIEW_ICON ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(g_listViewButton, BM_SETCHECK,
+                     view == LV_VIEW_DETAILS ? BST_CHECKED : BST_UNCHECKED, 0);
+        if (view == LV_VIEW_ICON)
+        {
+            ListView_SetIconSpacing(g_fileList, 112, 104);
+            ListView_Arrange(g_fileList, LVA_DEFAULT);
+        }
+    }
+
 
     HWND g_window;
     HWND g_pathEdit;
@@ -689,10 +707,10 @@ namespace
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(SEARCH_ID), instance, nullptr);
                 g_iconViewButton = CreateWindowExW(0, L"BUTTON", L"Icons",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_GROUP,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ICON_VIEW_ID), instance, nullptr);
                 g_listViewButton = CreateWindowExW(0, L"BUTTON", L"List",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON | BS_PUSHLIKE,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_VIEW_ID), instance, nullptr);
                 g_refreshButton = CreateWindowExW(0, L"BUTTON", L"Refresh",
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
@@ -716,7 +734,7 @@ namespace
                     instance, nullptr);
                 g_fileList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
-                    LVS_REPORT | LVS_EDITLABELS | LVS_SHOWSELALWAYS,
+                    LVS_REPORT | LVS_EDITLABELS | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_ID),
                     instance, nullptr);
                 g_statusText = CreateWindowExW(0, L"STATIC", L"0 items",
@@ -787,7 +805,7 @@ namespace
                 else
                     SetCurrentPath(L".");
                 if (g_path[0]) RecordNavigation();
-                ListView_SetView(g_fileList, LV_VIEW_DETAILS);
+                SetFinderView(LV_VIEW_DETAILS);
                 LayoutControls(hwnd);
                 PopulateList();
                 return 0;
@@ -828,8 +846,8 @@ namespace
                         case REFRESH_ID: PopulateList(); return 0;
                         case BACK_ID: NavigateHistory(-1); return 0;
                         case FORWARD_ID: NavigateHistory(1); return 0;
-                        case ICON_VIEW_ID: ListView_SetView(g_fileList, LV_VIEW_ICON); return 0;
-                        case LIST_VIEW_ID: ListView_SetView(g_fileList, LV_VIEW_DETAILS); return 0;
+                        case ICON_VIEW_ID: SetFinderView(LV_VIEW_ICON); return 0;
+                        case LIST_VIEW_ID: SetFinderView(LV_VIEW_DETAILS); return 0;
                         case HOME_ID: NavigateSpecialFolder(CSIDL_PROFILE, HOME_ID); return 0;
                         case DESKTOP_ID: NavigateSpecialFolder(CSIDL_DESKTOPDIRECTORY, DESKTOP_ID); return 0;
                         case DOCUMENTS_ID: NavigateSpecialFolder(CSIDL_PERSONAL, DOCUMENTS_ID); return 0;
