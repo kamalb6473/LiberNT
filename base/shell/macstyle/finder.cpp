@@ -446,6 +446,8 @@ namespace
 
     void DeleteSelectedItem()
     {
+        // Drive-root browsing has no parent directory to delete from.
+        if (!g_path[0]) return;
         const int selectedCount = ListView_GetSelectedCount(g_fileList);
         if (selectedCount <= 0) return;
 
