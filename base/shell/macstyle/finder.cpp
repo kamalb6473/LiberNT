@@ -446,17 +446,62 @@ namespace
 
     void DeleteSelectedItem()
     {
-        wchar_t path[32768] = {};
-        if (!GetSelectedPath(path, ARRAYSIZE(path))) return;
-        wchar_t operationPath[32770] = {};
-        if (FAILED(StringCchCopyW(operationPath, ARRAYSIZE(operationPath), path))) return;
-        SHFILEOPSTRUCTW operation = {};
-        operation.hwnd = g_window;
-        operation.wFunc = FO_DELETE;
-        operation.pFrom = operationPath;
-        operation.fFlags = FOF_ALLOWUNDO | FOF_NOERRORUI;
-        if (SHFileOperationW(&operation) == 0 && !operation.fAnyOperationsAborted)
-            PopulateList();
+        const int selectedCount = ListView_GetSelectedCount(g_fileList);
+        if (selectedCount <= 0) return;
+
+        // SHFileOperation expects a double-NUL-terminated list of paths.
+        // Allocate enough space for every selected path plus its terminator.
+        const size_t charsPerPath = ARRAYSIZE(g_path) + 1;
+        if (static_cast<size_t>(selectedCount) >
+            (static_cast<size_t>(-1) / (charsPerPath * sizeof(wchar_t))))
+            return;
+        const size_t bufferBytes = (static_cast<size_t>(selectedCount) *
+                                    charsPerPath + 1) * sizeof(wchar_t);
+        wchar_t* operationPaths = static_cast<wchar_t*>(HeapAlloc(
+            GetProcessHeap(), HEAP_ZERO_MEMORY, bufferBytes));
+        if (!operationPaths) return;
+
+        size_t used = 0;
+        bool valid = true;
+        for (int row = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
+             row >= 0; row = ListView_GetNextItem(g_fileList, row, LVNI_SELECTED))
+        {
+            wchar_t name[32768] = {};
+            ListView_GetItemText(g_fileList, row, 0, name, ARRAYSIZE(name));
+            if (!name[0] || !lstrcmpW(name, L".."))
+            {
+                valid = false;
+                break;
+            }
+            wchar_t path[32768] = {};
+            if (FAILED(StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\%s",
+                                         g_path, name)))
+            {
+                valid = false;
+                break;
+            }
+            const size_t length = lstrlenW(path) + 1;
+            if (used + length + 1 > bufferBytes / sizeof(wchar_t))
+            {
+                valid = false;
+                break;
+            }
+            CopyMemory(operationPaths + used, path, length * sizeof(wchar_t));
+            used += length;
+        }
+
+        if (valid && used)
+        {
+            SHFILEOPSTRUCTW operation = {};
+            operation.hwnd = g_window;
+            operation.wFunc = FO_DELETE;
+            operation.pFrom = operationPaths;
+            operation.fFlags = FOF_ALLOWUNDO | FOF_NOERRORUI;
+            if (SHFileOperationW(&operation) == 0 &&
+                !operation.fAnyOperationsAborted)
+                PopulateList();
+        }
+        HeapFree(GetProcessHeap(), 0, operationPaths);
     }
 
     void ShowListContextMenu(POINT point)
@@ -650,7 +695,7 @@ namespace
                     instance, nullptr);
                 g_fileList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
-                    LVS_REPORT | LVS_EDITLABELS | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                    LVS_REPORT | LVS_EDITLABELS | LVS_SHOWSELALWAYS,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_ID),
                     instance, nullptr);
                 g_statusText = CreateWindowExW(0, L"STATIC", L"0 items",
@@ -840,6 +885,13 @@ namespace
                     }
                     if (key->wVKey == VK_RETURN) { NavigateToSelection(); return 0; }
                     if (key->wVKey == VK_BACK) { NavigateUp(); return 0; }
+                    if (key->wVKey == VK_DELETE) { DeleteSelectedItem(); return 0; }
+                    if (key->wVKey == 'A' && (GetKeyState(VK_CONTROL) & 0x8000))
+                    {
+                        ListView_SetItemState(g_fileList, -1, LVIS_SELECTED,
+                                              LVIS_SELECTED);
+                        return 0;
+                    }
                 }
                 if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
                     reinterpret_cast<LPNMHDR>(lParam)->code == NM_CUSTOMDRAW)
