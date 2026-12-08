@@ -9,6 +9,7 @@
 #include <strsafe.h>
 #include <wchar.h>
 #include <shlobj.h>
+#include <commctrl.h>
 
 namespace
 {
@@ -26,6 +27,7 @@ namespace
     HWND g_window;
     HWND g_pathEdit;
     HWND g_fileList;
+    HIMAGELIST g_systemImages;
     HWND g_sidebar[4];
     HWND g_upButton;
     HWND g_refreshButton;
@@ -50,17 +52,32 @@ namespace
         SetWindowTextW(g_pathEdit, g_path);
     }
 
-    void AddListItem(const wchar_t* name, DWORD attributes)
+    void AddListItem(const wchar_t* name, DWORD attributes, const wchar_t* fullPath)
     {
-        LRESULT index = SendMessageW(g_fileList, LB_ADDSTRING, 0,
-                                     reinterpret_cast<LPARAM>(name));
-        if (index != LB_ERR && index != LB_ERRSPACE)
-            SendMessageW(g_fileList, LB_SETITEMDATA, index, attributes);
+        SHFILEINFOW info = {};
+        UINT flags = SHGFI_SYSICONINDEX | SHGFI_SMALLICON;
+        int imageIndex = 0;
+        if (SHGetFileInfoW(fullPath, attributes, &info, sizeof(info), flags))
+            imageIndex = info.iIcon;
+
+        LVITEMW item = {};
+        item.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_PARAM;
+        item.iItem = ListView_GetItemCount(g_fileList);
+        item.iImage = imageIndex;
+        item.lParam = static_cast<LPARAM>(attributes);
+        item.pszText = const_cast<LPWSTR>(name);
+        int row = ListView_InsertItem(g_fileList, &item);
+        if (row >= 0)
+        {
+            const wchar_t* type = (attributes & FILE_ATTRIBUTE_DIRECTORY)
+                ? L"Folder" : L"File";
+            ListView_SetItemText(g_fileList, row, 1, const_cast<LPWSTR>(type));
+        }
     }
 
     void PopulateList()
     {
-        SendMessageW(g_fileList, LB_RESETCONTENT, 0, 0);
+        ListView_DeleteAllItems(g_fileList);
         if (!g_path[0])
         {
             const DWORD drives = GetLogicalDrives();
@@ -68,16 +85,16 @@ namespace
             {
                 if (!(drives & (1u << (letter - L'A'))))
                     continue;
-                wchar_t drive[] = L"X:\\";
+                wchar_t drive[] = L"X:\\\\";
                 drive[0] = letter;
-                AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY);
+                AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY, drive);
             }
             return;
         }
 
-        AddListItem(L"..", FILE_ATTRIBUTE_DIRECTORY);
+        AddListItem(L"..", FILE_ATTRIBUTE_DIRECTORY, g_path);
         wchar_t pattern[32768];
-        if (FAILED(StringCchPrintfW(pattern, ARRAYSIZE(pattern), L"%s\\*",
+        if (FAILED(StringCchPrintfW(pattern, ARRAYSIZE(pattern), L"%s\\\\*",
                                      g_path)))
             return;
 
@@ -91,7 +108,11 @@ namespace
             if (!lstrcmpW(data.cFileName, L".") ||
                 !lstrcmpW(data.cFileName, L".."))
                 continue;
-            AddListItem(data.cFileName, data.dwFileAttributes);
+            wchar_t fullPath[32768];
+            if (FAILED(StringCchPrintfW(fullPath, ARRAYSIZE(fullPath),
+                                         L"%s\\\\%s", g_path, data.cFileName)))
+                continue;
+            AddListItem(data.cFileName, data.dwFileAttributes, fullPath);
         } while (FindNextFileW(search, &data));
         FindClose(search);
     }
@@ -122,17 +143,21 @@ namespace
 
     void NavigateToSelection()
     {
-        LRESULT selected = SendMessageW(g_fileList, LB_GETCURSEL, 0, 0);
-        if (selected == LB_ERR)
+        int selected = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
+        if (selected < 0)
             return;
 
         wchar_t name[32768];
-        if (SendMessageW(g_fileList, LB_GETTEXT, selected,
-                         reinterpret_cast<LPARAM>(name)) == LB_ERR)
+        LVITEMW item = {};
+        item.iItem = selected;
+        item.iSubItem = 0;
+        item.mask = LVIF_TEXT | LVIF_PARAM;
+        item.pszText = name;
+        item.cchTextMax = ARRAYSIZE(name);
+        if (!ListView_GetItem(g_fileList, &item))
             return;
 
-        DWORD attributes = static_cast<DWORD>(
-            SendMessageW(g_fileList, LB_GETITEMDATA, selected, 0));
+        DWORD attributes = static_cast<DWORD>(item.lParam);
         if (!lstrcmpW(name, L".."))
         {
             NavigateUp();
@@ -147,7 +172,7 @@ namespace
         }
 
         wchar_t target[32768];
-        if (FAILED(StringCchPrintfW(target, ARRAYSIZE(target), L"%s\\%s",
+        if (FAILED(StringCchPrintfW(target, ARRAYSIZE(target), L"%s\\\\%s",
                                      g_path, name)))
             return;
 
@@ -298,6 +323,14 @@ namespace
                 }
                 if (LOWORD(wParam) == LIST_ID &&
                     HIWORD(wParam) == LBN_DBLCLK)
+                {
+                    NavigateToSelection();
+                    return 0;
+                }
+                break;
+            case WM_NOTIFY:
+                if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == LIST_ID &&
+                    reinterpret_cast<LPNMHDR>(lParam)->code == NM_DBLCLK)
                 {
                     NavigateToSelection();
                     return 0;
