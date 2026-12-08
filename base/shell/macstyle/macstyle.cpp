@@ -16,7 +16,8 @@ namespace
 {
     const wchar_t CLASS_NAME[] = L"LiberNTMacStyleDesktop";
     const int MENU_HEIGHT = 32;
-    const int DOCK_HEIGHT = 88;
+    const int DOCK_HEIGHT = 104;
+    const int DOCK_ITEMS = 5;
     const UINT_PTR CLOCK_TIMER = 1;
 
     enum Panel
@@ -30,16 +31,26 @@ namespace
     HWND g_window;
     Panel g_panel = PanelNone;
     SYSTEMTIME g_time = {};
+    int g_hoverDockItem = -1;
 
     RECT MenuRect() { RECT r = {}; r.right = GetSystemMetrics(SM_CXSCREEN); r.bottom = MENU_HEIGHT; return r; }
     RECT DockRect()
     {
-        const int width = 520;
         const int screenWidth = GetSystemMetrics(SM_CXSCREEN);
         const int screenHeight = GetSystemMetrics(SM_CYSCREEN);
+        const int width = min(520, screenWidth - 24);
         RECT r = { (screenWidth - width) / 2, screenHeight - DOCK_HEIGHT - 12,
                    (screenWidth + width) / 2, screenHeight - 12 };
         return r;
+    }
+
+    int DockItemAt(POINT point)
+    {
+        RECT dock = DockRect();
+        if (!PtInRect(&dock, point)) return -1;
+        const int slotWidth = (dock.right - dock.left) / DOCK_ITEMS;
+        const int slot = (point.x - dock.left) / slotWidth;
+        return min(slot, DOCK_ITEMS - 1);
     }
 
     void Launch(const wchar_t* target)
@@ -195,6 +206,87 @@ namespace
         }
     }
 
+    void DrawDockIcon(HDC dc, int centerX, int top, int size, int app)
+    {
+        RECT icon = { centerX - size / 2, top, centerX + size / 2, top + size };
+        const COLORREF fills[DOCK_ITEMS] = {
+            RGB(75, 151, 225), RGB(48, 53, 65), RGB(115, 125, 145),
+            RGB(225, 105, 112), RGB(72, 132, 190)
+        };
+        Fill(dc, icon, fills[app], max(8, size / 5));
+        HPEN pen = CreatePen(PS_SOLID, max(2, size / 16), RGB(255, 255, 255));
+        HPEN oldPen = static_cast<HPEN>(SelectObject(dc, pen));
+        HBRUSH oldBrush = static_cast<HBRUSH>(SelectObject(dc, GetStockObject(NULL_BRUSH)));
+        const int cx = centerX, cy = top + size / 2;
+        if (app == 0)
+        {
+            RECT face = { cx - size / 3, cy - size / 3, cx + size / 3, cy + size / 3 };
+            RoundRect(dc, face.left, face.top, face.right, face.bottom, size / 7, size / 7);
+            MoveToEx(dc, cx, face.top, nullptr); LineTo(dc, cx, face.bottom);
+            MoveToEx(dc, cx - size / 5, cy - size / 8, nullptr); LineTo(dc, cx - size / 12, cy - size / 8);
+            MoveToEx(dc, cx + size / 12, cy - size / 8, nullptr); LineTo(dc, cx + size / 5, cy - size / 8);
+        }
+        else if (app == 1)
+        {
+            MoveToEx(dc, cx - size / 4, cy - size / 8, nullptr); LineTo(dc, cx - size / 12, cy);
+            LineTo(dc, cx - size / 4, cy + size / 8);
+            MoveToEx(dc, cx, cy + size / 8, nullptr); LineTo(dc, cx + size / 4, cy + size / 8);
+        }
+        else if (app == 2)
+        {
+            Ellipse(dc, cx - size / 5, cy - size / 5, cx + size / 5, cy + size / 5);
+            for (int i = 0; i < 8; ++i)
+            {
+                const double angle = i * 3.141592653589793 / 4.0;
+                MoveToEx(dc, cx + static_cast<int>(cos(angle) * size / 5),
+                         cy + static_cast<int>(sin(angle) * size / 5), nullptr);
+                LineTo(dc, cx + static_cast<int>(cos(angle) * size / 3),
+                       cy + static_cast<int>(sin(angle) * size / 3));
+            }
+        }
+        else if (app == 3)
+        {
+            RECT page = { cx - size / 4, cy - size / 3, cx + size / 4, cy + size / 3 };
+            Rectangle(dc, page.left, page.top, page.right, page.bottom);
+            MoveToEx(dc, page.left, cy - size / 10, nullptr); LineTo(dc, page.right, cy - size / 10);
+            for (int row = 0; row < 2; ++row)
+                for (int col = 0; col < 3; ++col)
+                    SetPixel(dc, page.left + size / 10 + col * size / 7,
+                             cy + size / 30 + row * size / 7, RGB(255, 255, 255));
+        }
+        else
+        {
+            RECT screen = { cx - size / 3, cy - size / 5, cx + size / 3, cy + size / 5 };
+            RoundRect(dc, screen.left, screen.top, screen.right, screen.bottom, 4, 4);
+            MoveToEx(dc, cx, screen.bottom, nullptr); LineTo(dc, cx, screen.bottom + size / 8);
+            MoveToEx(dc, cx - size / 6, screen.bottom + size / 8, nullptr);
+            LineTo(dc, cx + size / 6, screen.bottom + size / 8);
+        }
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+    }
+
+    void DrawDock(HDC dc)
+    {
+        RECT dock = DockRect();
+        Fill(dc, dock, RGB(236, 238, 244), 22);
+        const wchar_t* apps[DOCK_ITEMS] = { L"Finder", L"Terminal", L"Settings", L"Calendar", L"Desktop" };
+        const int slotWidth = (dock.right - dock.left) / DOCK_ITEMS;
+        const int baseSize = min(52, DOCK_HEIGHT / 2);
+        for (int i = 0; i < DOCK_ITEMS; ++i)
+        {
+            int size = baseSize;
+            if (g_hoverDockItem == i) size += 16;
+            else if (g_hoverDockItem >= 0 && abs(g_hoverDockItem - i) == 1) size += 7;
+            const int centerX = dock.left + slotWidth * i + slotWidth / 2;
+            DrawDockIcon(dc, centerX, dock.top + 8 + (baseSize + 16 - size), size, i);
+            RECT label = { centerX - slotWidth / 2, dock.bottom - 25,
+                           centerX + slotWidth / 2, dock.bottom - 5 };
+            Text(dc, apps[i], label, RGB(38, 40, 48), 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
     void Paint(HWND hwnd)
     {
         PAINTSTRUCT ps;
@@ -226,17 +318,8 @@ namespace
         r = { client.right - 88, 0, client.right - 12, MENU_HEIGHT };
         Text(dc, clock, r, RGB(35, 35, 42), 12, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-        /* Dock surface and launch targets. */
-        RECT dock = DockRect();
-        Fill(dc, dock, RGB(236, 238, 244), 18);
-        const wchar_t* apps[] = { L"Finder", L"Terminal", L"Settings", L"Calendar", L"Desktop" };
-        const int itemWidth = (dock.right - dock.left) / 5;
-        for (int i = 0; i < 5; ++i)
-        {
-            RECT item = { dock.left + i * itemWidth, dock.top + 8,
-                          dock.left + (i + 1) * itemWidth, dock.bottom - 8 };
-            Text(dc, apps[i], item, RGB(38, 40, 48), 12, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
+        /* Icon dock with pointer magnification, independent of Explorer. */
+        DrawDock(dc);
 
         if (g_panel != PanelNone)
             DrawPanel(dc, client);
@@ -257,7 +340,7 @@ namespace
         }
         else if (PtInRect(&dock, point))
         {
-            const int slot = (point.x - dock.left) / ((dock.right - dock.left) / 5);
+            const int slot = DockItemAt(point);
             switch (slot)
             {
                 case 0: LaunchFileManager(); break;
@@ -336,6 +419,28 @@ namespace
             case WM_TIMER:
                 GetLocalTime(&g_time);
                 InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            case WM_MOUSEMOVE:
+            {
+                TRACKMOUSEEVENT tracking = { sizeof(tracking), TME_LEAVE, hwnd, 0 };
+                TrackMouseEvent(&tracking);
+                POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                const int item = DockItemAt(point);
+                if (item != g_hoverDockItem)
+                {
+                    g_hoverDockItem = item;
+                    RECT dockRect = DockRect();
+                    InvalidateRect(hwnd, &dockRect, FALSE);
+                }
+                return 0;
+            }
+            case WM_MOUSELEAVE:
+                if (g_hoverDockItem != -1)
+                {
+                    g_hoverDockItem = -1;
+                    RECT dockRect = DockRect();
+                    InvalidateRect(hwnd, &dockRect, FALSE);
+                }
                 return 0;
             case WM_LBUTTONUP:
             {
