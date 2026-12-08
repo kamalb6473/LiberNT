@@ -424,8 +424,11 @@ namespace
             else
                 g_panel = g_panel == PanelApplications ? PanelNone : PanelApplications;
         }
-        else if (PtInRect(&DockDisplayRect(), point))
+        else
         {
+            RECT visibleDock = DockDisplayRect();
+            if (PtInRect(&visibleDock, point))
+            {
             const int slot = DockItemAt(point);
             switch (slot)
             {
@@ -435,8 +438,9 @@ namespace
                 case 3: g_panel = PanelCalendar; break;
                 case 4: g_panel = PanelApplications; break;
             }
+            }
         }
-        else if (g_panel == PanelApplications)
+        if (g_panel == PanelApplications)
         {
             RECT panel = { GetSystemMetrics(SM_CXSCREEN) - 310, MENU_HEIGHT + 8,
                            GetSystemMetrics(SM_CXSCREEN) - 12, MENU_HEIGHT + 330 };
