@@ -94,7 +94,7 @@ namespace
     void DrawPanel(HDC dc, const RECT& client)
     {
         RECT panel = { client.right - 310, MENU_HEIGHT + 8,
-                       client.right - 12, MENU_HEIGHT + 270 };
+                       client.right - 12, MENU_HEIGHT + 330 };
         if (g_panel == PanelCalendar)
         {
             Fill(dc, panel, RGB(250, 250, 252), 16);
@@ -136,8 +136,8 @@ namespace
             RECT r = { panel.left + 18, panel.top + 14, panel.right - 18, panel.top + 42 };
             Text(dc, L"LiberNT", r, RGB(30, 30, 38), 18);
             const wchar_t* items[] = { L"File Manager", L"Terminal", L"System Settings",
-                                       L"Calendar", L"Switch to Windows desktop" };
-            for (int i = 0; i != 5; ++i)
+                                       L"Calendar", L"Switch to Windows desktop", L"Desktop Mode" };
+            for (int i = 0; i != 6; ++i)
             {
                 r.top = panel.top + 54 + i * 38;
                 r.bottom = r.top + 32;
@@ -222,7 +222,7 @@ namespace
         else if (g_panel == PanelApplications)
         {
             RECT panel = { GetSystemMetrics(SM_CXSCREEN) - 310, MENU_HEIGHT + 8,
-                           GetSystemMetrics(SM_CXSCREEN) - 12, MENU_HEIGHT + 270 };
+                           GetSystemMetrics(SM_CXSCREEN) - 12, MENU_HEIGHT + 330 };
             if (PtInRect(&panel, point))
             {
                 int item = (point.y - panel.top - 54) / 38;
@@ -233,7 +233,25 @@ namespace
                     case 2: Launch(L"control.exe"); break;
                     case 3: g_panel = PanelCalendar; break;
                     case 4: SwitchToExplorer(); break;
+                    case 5: Launch(L"shellswitch.exe"); break;
                 }
+            }
+            else
+                g_panel = PanelNone;
+        }
+        else if (g_panel == PanelControlCenter)
+        {
+            RECT panel = { GetSystemMetrics(SM_CXSCREEN) - 310, MENU_HEIGHT + 8,
+                           GetSystemMetrics(SM_CXSCREEN) - 12, MENU_HEIGHT + 270 };
+            if (PtInRect(&panel, point))
+            {
+                const int row = (point.y - panel.top - 64) / 48;
+                if (row == 0)
+                    Launch(L"ncpa.cpl");
+                else if (row == 1)
+                    Launch(L"mmsys.cpl");
+                else if (row == 2)
+                    Launch(L"control.exe");
             }
             else
                 g_panel = PanelNone;
