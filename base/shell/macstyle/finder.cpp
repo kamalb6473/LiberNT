@@ -38,6 +38,7 @@ namespace
     const UINT IDM_COPY_FILES = 2005;
     const UINT IDM_CUT_FILES = 2006;
     const UINT IDM_PASTE_FILES = 2007;
+    const UINT IDM_NEW_FOLDER = 2008;
 
     struct FinderItemData
     {
@@ -776,6 +777,50 @@ namespace
         HeapFree(GetProcessHeap(), 0, paths);
     }
 
+    void CreateNewFolder()
+    {
+        if (!g_path[0]) return;
+        wchar_t folderPath[32768] = {};
+        wchar_t folderName[128] = L"untitled folder";
+        bool created = false;
+        for (unsigned int suffix = 1; suffix <= 9999; ++suffix)
+        {
+            if (suffix == 1)
+                StringCchCopyW(folderName, ARRAYSIZE(folderName), L"untitled folder");
+            else
+                StringCchPrintfW(folderName, ARRAYSIZE(folderName),
+                                 L"untitled folder %u", suffix);
+            if (FAILED(StringCchPrintfW(folderPath, ARRAYSIZE(folderPath),
+                                         L"%s\\%s", g_path, folderName)))
+                return;
+            if (CreateDirectoryW(folderPath, nullptr))
+            {
+                created = true;
+                break;
+            }
+            if (GetLastError() != ERROR_ALREADY_EXISTS)
+                return;
+        }
+        if (!created) return;
+
+        PopulateList();
+        for (int row = 0; row < ListView_GetItemCount(g_fileList); ++row)
+        {
+            wchar_t name[128] = {};
+            ListView_GetItemText(g_fileList, row, 0, name, ARRAYSIZE(name));
+            if (!lstrcmpW(name, folderName))
+            {
+                ListView_SetItemState(g_fileList, -1, 0, LVIS_SELECTED);
+                ListView_SetItemState(g_fileList, row,
+                                      LVIS_SELECTED | LVIS_FOCUSED,
+                                      LVIS_SELECTED | LVIS_FOCUSED);
+                ListView_EnsureVisible(g_fileList, row, FALSE);
+                ListView_EditLabel(g_fileList, row);
+                break;
+            }
+        }
+    }
+
     void ShowListContextMenu(POINT point)
     {
         if (point.x == -1 && point.y == -1)
@@ -802,6 +847,8 @@ namespace
         }
         HMENU menu = CreatePopupMenu();
         if (!menu) return;
+        AppendMenuW(menu, MF_STRING, IDM_NEW_FOLDER, L"New Folder");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_OPEN, L"Open");
         AppendMenuW(menu, MF_STRING, IDM_RENAME, L"Rename");
         AppendMenuW(menu, MF_STRING, IDM_COPY_PATH, L"Copy Path");
@@ -815,6 +862,7 @@ namespace
         DestroyMenu(menu);
         switch (command)
         {
+            case IDM_NEW_FOLDER: CreateNewFolder(); break;
             case IDM_OPEN: NavigateToSelection(); break;
             case IDM_RENAME: ListView_EditLabel(g_fileList, ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED)); break;
             case IDM_COPY_PATH: CopySelectedPath(); break;
@@ -1181,6 +1229,12 @@ namespace
                     if (key->wVKey == VK_RETURN) { NavigateToSelection(); return 0; }
                     if (key->wVKey == VK_BACK) { NavigateUp(); return 0; }
                     if (key->wVKey == VK_DELETE) { DeleteSelectedItem(); return 0; }
+                    if ((GetKeyState(VK_CONTROL) & 0x8000) &&
+                        (GetKeyState(VK_SHIFT) & 0x8000) && key->wVKey == 'N')
+                    {
+                        CreateNewFolder();
+                        return 0;
+                    }
                     if ((GetKeyState(VK_CONTROL) & 0x8000) && key->wVKey == 'C')
                     {
                         TransferSelectedFiles(false);
