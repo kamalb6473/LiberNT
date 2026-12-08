@@ -284,7 +284,7 @@ namespace
                 int item = (point.y - firstItemTop) / 38;
                 switch (item)
                 {
-                    case 0: Launch(L"explorer.exe"); break;
+                    case 0: LaunchFileManager(); break;
                     case 1: Launch(L"cmd.exe"); break;
                     case 2: Launch(L"control.exe"); break;
                     case 3: g_panel = PanelCalendar; break;
