@@ -15,6 +15,7 @@
 namespace
 {
     const wchar_t WINDOW_CLASS[] = L"LiberNTFinderWindow";
+    const int TITLEBAR_HEIGHT = 42;
     const int PATH_ID = 1001;
     const int GO_ID = 1002;
     const int LIST_ID = 1003;
@@ -426,23 +427,27 @@ namespace
         const int buttonWidth = 58;
         const int pathHeight = 28;
         const int sidebarWidth = 148;
-        MoveWindow(g_backButton, margin, margin, 54, pathHeight, TRUE);
-        MoveWindow(g_forwardButton, margin + 58, margin, 62, pathHeight, TRUE);
-        MoveWindow(g_upButton, margin + 124, margin, 42, pathHeight, TRUE);
-        MoveWindow(g_refreshButton, margin + 170, margin, 76, pathHeight, TRUE);
+        const int toolbarTop = TITLEBAR_HEIGHT + 8;
+        MoveWindow(g_backButton, margin, toolbarTop, 54, pathHeight, TRUE);
+        MoveWindow(g_forwardButton, margin + 58, toolbarTop, 62, pathHeight, TRUE);
+        MoveWindow(g_upButton, margin + 124, toolbarTop, 42, pathHeight, TRUE);
+        MoveWindow(g_refreshButton, margin + 170, toolbarTop, 76, pathHeight, TRUE);
         MoveWindow(g_pathEdit, margin + 252, margin,
                    client.right - margin * 4 - 252 - buttonWidth,
                    pathHeight, TRUE);
+        SetWindowPos(g_pathEdit, nullptr, margin + 252, toolbarTop,
+                     client.right - margin * 4 - 252 - buttonWidth, pathHeight,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
         MoveWindow(GetDlgItem(hwnd, GO_ID),
-                   client.right - margin - buttonWidth, margin,
+                   client.right - margin - buttonWidth, toolbarTop,
                    buttonWidth, pathHeight, TRUE);
         for (int i = 0; i < 4; ++i)
-            MoveWindow(g_sidebar[i], margin, margin * 2 + pathHeight + i * 38,
+            MoveWindow(g_sidebar[i], margin, toolbarTop + pathHeight + 18 + i * 38,
                        sidebarWidth, 30, TRUE);
         MoveWindow(g_fileList, margin * 2 + sidebarWidth,
-                   margin * 2 + pathHeight,
+                   toolbarTop + pathHeight + 12,
                    client.right - sidebarWidth - margin * 3,
-                   client.bottom - margin * 3 - pathHeight, TRUE);
+                   client.bottom - toolbarTop - margin * 3 - pathHeight, TRUE);
     }
 
     LRESULT CALLBACK FinderProc(HWND hwnd, UINT message,
@@ -450,6 +455,59 @@ namespace
     {
         switch (message)
         {
+            case WM_NCHITTEST:
+            {
+                LRESULT hit = DefWindowProcW(hwnd, message, wParam, lParam);
+                if (hit != HTCLIENT) return hit;
+                POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                ScreenToClient(hwnd, &point);
+                if (point.y >= 0 && point.y < TITLEBAR_HEIGHT && point.x >= 92)
+                    return HTCAPTION;
+                return HTCLIENT;
+            }
+            case WM_LBUTTONUP:
+            {
+                POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                if (point.y >= 0 && point.y < TITLEBAR_HEIGHT)
+                {
+                    if (point.x >= 14 && point.x <= 30) { PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0; }
+                    if (point.x >= 38 && point.x <= 54) { ShowWindow(hwnd, SW_MINIMIZE); return 0; }
+                    if (point.x >= 62 && point.x <= 78)
+                    {
+                        ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+                        return 0;
+                    }
+                }
+                break;
+            }
+            case WM_PAINT:
+            {
+                PAINTSTRUCT paint = {};
+                HDC dc = BeginPaint(hwnd, &paint);
+                RECT header = { 0, 0, 32768, TITLEBAR_HEIGHT };
+                HBRUSH background = CreateSolidBrush(RGB(242, 243, 247));
+                FillRect(dc, &header, background);
+                DeleteObject(background);
+                const COLORREF colors[3] = { RGB(255, 95, 86), RGB(255, 189, 46), RGB(39, 201, 63) };
+                for (int i = 0; i < 3; ++i)
+                {
+                    HBRUSH light = CreateSolidBrush(colors[i]);
+                    HBRUSH old = static_cast<HBRUSH>(SelectObject(dc, light));
+                    HPEN pen = CreatePen(PS_SOLID, 1, colors[i]);
+                    HPEN oldPen = static_cast<HPEN>(SelectObject(dc, pen));
+                    Ellipse(dc, 14 + i * 24, 13, 26 + i * 24, 25);
+                    SelectObject(dc, oldPen); DeleteObject(pen);
+                    SelectObject(dc, old); DeleteObject(light);
+                }
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, RGB(55, 58, 67));
+                HFONT oldFont = static_cast<HFONT>(SelectObject(dc, g_uiFont));
+                RECT title = { 0, 0, 32768, TITLEBAR_HEIGHT };
+                DrawTextW(dc, L"Finder", -1, &title, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                if (oldFont) SelectObject(dc, oldFont);
+                EndPaint(hwnd, &paint);
+                return 0;
+            }
             case WM_CREATE:
             {
                 HINSTANCE instance =
@@ -730,7 +788,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return 1;
 
     g_window = CreateWindowExW(WS_EX_APPWINDOW, WINDOW_CLASS, L"Finder - LiberNT",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 760, 520,
+        WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
+        CW_USEDEFAULT, CW_USEDEFAULT, 900, 620,
         nullptr, nullptr, instance, nullptr);
     if (!g_window)
         return 2;
