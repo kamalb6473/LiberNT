@@ -49,9 +49,9 @@ namespace
 
     void LaunchFileManager()
     {
-        /* Open a file-browser window without starting another desktop shell. */
-        ShellExecuteW(g_window, L"open", L"explorer.exe",
-                      L"shell:MyComputerFolder", nullptr, SW_SHOWNORMAL);
+        /* Launch the native LiberNT Finder application. */
+        ShellExecuteW(g_window, L"open", L"finder.exe",
+                      nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     void SwitchToExplorer()
