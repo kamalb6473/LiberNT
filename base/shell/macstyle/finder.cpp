@@ -215,6 +215,13 @@ namespace
         UpdateSortHeader();
     }
 
+    void ApplyCurrentSort()
+    {
+        if (!g_fileList) return;
+        ListView_SortItems(g_fileList, CompareFinderItems, 0);
+        UpdateSortHeader();
+    }
+
     void AddListItem(const wchar_t* name, DWORD attributes, const wchar_t* fullPath, ULONGLONG size, const FILETIME& modified)
     {
         SHFILEINFOW info = {};
@@ -281,6 +288,7 @@ namespace
                     AddListItem(drive, FILE_ATTRIBUTE_DIRECTORY, drive, 0, empty);
                 }
             }
+            ApplyCurrentSort();
             UpdateStatusText();
             return;
         }
@@ -298,6 +306,7 @@ namespace
         HANDLE search = FindFirstFileW(pattern, &data);
         if (search == INVALID_HANDLE_VALUE)
         {
+            ApplyCurrentSort();
             UpdateStatusText();
             return;
         }
@@ -316,6 +325,7 @@ namespace
             AddListItem(data.cFileName, data.dwFileAttributes, fullPath, size, data.ftLastWriteTime);
         } while (FindNextFileW(search, &data));
         FindClose(search);
+        ApplyCurrentSort();
         UpdateStatusText();
     }
 
