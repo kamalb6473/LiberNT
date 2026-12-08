@@ -71,6 +71,7 @@ namespace
     HWND g_window;
     HWND g_pathEdit;
     HWND g_fileList;
+    HWND g_emptyStateText;
     HWND g_statusText;
     HIMAGELIST g_systemImages;
     HWND g_sidebar[4];
@@ -139,6 +140,20 @@ namespace
         for (int row = ListView_GetNextItem(g_fileList, -1, LVNI_SELECTED);
              row >= 0; row = ListView_GetNextItem(g_fileList, row, LVNI_SELECTED))
             ++selectedCount;
+
+        if (g_emptyStateText)
+        {
+            if (itemCount == 0)
+            {
+                const wchar_t* message = !g_path[0] ? L"No drives available" :
+                    (g_searchText[0] ? L"No items match your search" : L"This folder is empty");
+                SetWindowTextW(g_emptyStateText, message);
+                ShowWindow(g_emptyStateText, SW_SHOW);
+            }
+            else
+                ShowWindow(g_emptyStateText, SW_HIDE);
+        }
+
         wchar_t status[128] = {};
         if (selectedCount)
             StringCchPrintfW(status, ARRAYSIZE(status), L"%d items     %d selected", itemCount, selectedCount);
@@ -644,6 +659,10 @@ namespace
                    toolbarTop + pathHeight + 12,
                    client.right - sidebarWidth - margin * 3,
                    client.bottom - toolbarTop - margin * 4 - pathHeight - 24, TRUE);
+        RECT listClient = {};
+        GetClientRect(g_fileList, &listClient);
+        if (g_emptyStateText)
+            MoveWindow(g_emptyStateText, 0, 0, listClient.right, listClient.bottom, TRUE);
         MoveWindow(g_statusText, margin * 2 + sidebarWidth,
                    client.bottom - margin - 20,
                    client.right - sidebarWidth - margin * 3, 20, TRUE);
@@ -763,10 +782,13 @@ namespace
                     LVS_REPORT | LVS_EDITLABELS | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(LIST_ID),
                     instance, nullptr);
+                g_emptyStateText = CreateWindowExW(0, L"STATIC", L"This folder is empty",
+                    WS_CHILD | SS_CENTER | SS_CENTERIMAGE,
+                    0, 0, 0, 0, g_fileList, nullptr, instance, nullptr);
                 g_statusText = CreateWindowExW(0, L"STATIC", L"0 items",
                     WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(STATUS_ID), instance, nullptr);
-                if (!g_pathEdit || !g_fileList || !g_statusText || !GetDlgItem(hwnd, GO_ID) ||
+                if (!g_pathEdit || !g_fileList || !g_emptyStateText || !g_statusText || !GetDlgItem(hwnd, GO_ID) ||
                     !g_upButton || !g_refreshButton || !g_backButton || !g_forwardButton ||
                     !g_searchEdit || !g_iconViewButton || !g_listViewButton || !g_sidebar[0] ||
                     !g_sidebar[1] || !g_sidebar[2] || !g_sidebar[3])
@@ -801,6 +823,7 @@ namespace
                     SendMessageW(g_sidebar[controlIndex], WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_pathEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_statusText, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+                SendMessageW(g_emptyStateText, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(GetDlgItem(hwnd, GO_ID), WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_upButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
                 SendMessageW(g_refreshButton, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
@@ -1033,6 +1056,7 @@ namespace
                 g_window = nullptr;
                 g_pathEdit = nullptr;
                 g_fileList = nullptr;
+                g_emptyStateText = nullptr;
                 g_statusText = nullptr;
                 g_upButton = nullptr;
                 g_refreshButton = nullptr;
